@@ -189,6 +189,30 @@ They are in the `bitwise` trait, so they can be defined for another type
 indices is often best kept as one int, `1 <! i` being the bit `i`, and
 `state ^! mask` toggling several at once.
 
+## Conditions
+
+`if c then a else b` is an expression, as in OCaml: both branches have
+the same type, and its value is that of the branch taken. The `else` can be
+left out when the `then` branch only does something, a `unit`:
+
+```rust
+fn show x {
+    if x > 0 then println "positive";
+    if x == 0 then { print "zero"; println "!" };
+    let kind = if x % 2 == 0 then "even" else "odd";
+    println kind
+}
+
+fn main () {
+    show 4;     // positive, even
+    show 0;     // zero!, even
+}
+```
+
+Several statements in a branch take braces. Without them, the branch ends
+at the `;`: `if c then println 1; println 2` always prints `2`. In
+`if a then if b then x else y`, the `else` goes with the nearest `if`.
+
 ## Recursion
 
 A function that calls itself is automatically recursive: there is no `rec`

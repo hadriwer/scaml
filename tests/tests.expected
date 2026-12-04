@@ -279,6 +279,17 @@ trois
 { "b" }
 { "a":  }
 0
+=== run/if_without_else.scaml
+positive
+done
+zero!
+done
+done
+("both", "only a", "none")
+inner else
+3
+in a match
+10
 === run/index_ops.scaml
 [| 11; 5; 3 |]
 103
@@ -589,6 +600,11 @@ b
 File "errors/eta_not_function.scaml", line 2, characters 0-19:
 Error: `answer` has no parameters, so it must be a function itself (η-reduced, as `fn triple { mul 3 }`), but its type is `int`.
        A function taking nothing takes `()`: `fn answer () { ... }`; a constant is a `let`: `let answer = ...;`
+exit 1
+=== errors/if_without_else_value.scaml
+File "errors/if_without_else_value.scaml", line 4, characters 23-24:
+Error: The constant 1 has type int but an expression was expected of type unit
+because it is in the result of a conditional with no else branch
 exit 1
 === errors/impl_one_param_dict.scaml
 File "errors/impl_one_param_dict.scaml", lines 1-4, characters 0-1:

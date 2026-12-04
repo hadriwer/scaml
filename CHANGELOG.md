@@ -7,6 +7,9 @@ syntax and the standard library may still change between minor versions.
 
 ### Language
 
+- `if c then e` without `else`, as in OCaml, when `e` is a `unit`: `if x >
+  0 then println "positive";`. In `if a then if b then x else y`, the
+  `else` goes with the nearest `if`.
 - Labelled parameters, OCaml's `~x`: `fn sub ~x ~y { x - y }`, called
   `sub ~x=10 ~y=1` (or `sub y=1 x=10`), in any order; `sub ~x ~y` passes
   the variables `x` and `y` under their names. `~x=..` also calls OCaml's

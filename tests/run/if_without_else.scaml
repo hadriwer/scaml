@@ -1,0 +1,31 @@
+// `if c then e` without `else` (e a `unit`): alone, with a block, the
+// `else` of nested ifs going to the nearest one, followed by `;`, in a
+// lambda, a match arm, around an assignment.
+
+fn show x {
+  if x > 0 then println "positive";
+  if x == 0 then { print "zero"; println "!" };
+  println "done"
+}
+
+// the `else` goes with the nearest `if`
+fn sign a b { if a then if b then "both" else "only a" else "none" }
+
+fn count_zeros t {
+  let c = ref 0;
+  iter (^x -> if x == 0 then c += 1) t;
+  *c
+}
+
+fn main () {
+  show 5;
+  show 0;
+  show (-1);
+  println (sign true true, sign true false, sign false true);
+  if true then if false then println "no" else println "inner else";
+  println (count_zeros [| 0; 3; 0; 0; 1 |]);
+  match 3 { | 3 -> if true then println "in a match" | _ -> () };
+  let r = ref 0;
+  if *r == 0 then r = 10;
+  println (*r);
+}

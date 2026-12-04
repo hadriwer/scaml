@@ -761,6 +761,10 @@ let load_used_file loc path : Parsetree.structure =
 (* Binary operators, lowest priority first, as in OCaml (see
    [Lexer.operator]): `1 + 2 * 3` is `1 + (2 * 3)`, `x :: l @ m` is
    `x :: (l @ m)`, `a + b |> f` is `(a + b) |> f`. *)
+(* `if a then if b then x else y`: the `else` goes with the nearest `if`
+   (shifted rather than ending the inner one, see the `if` without `else`). *)
+%nonassoc below_ELSE
+%nonassoc ELSE
 (* `function | A -> function | X -> 1 | Y -> 2 | B -> 3`: as in OCaml, an
    inner `function` takes every case after it (`| Y`, `| B`): put it in
    parentheses to end it. *)
@@ -1402,6 +1406,10 @@ body:
 expr:
   | IF; c = expr; THEN; t = body; ELSE; e = body
     { Ast_helper.Exp.ifthenelse ~loc:(mkloc $startpos $endpos) c t (Some e) }
+  (* `if c then e`, without `else`: `e` is a `unit`, done only when `c`
+     holds, as in OCaml. *)
+  | IF; c = expr; THEN; t = body %prec below_ELSE
+    { Ast_helper.Exp.ifthenelse ~loc:(mkloc $startpos $endpos) c t None }
   | FUN; params = nonempty_list(param_pattern); ARROW; e = body
     { mk_fn_expr (mkloc $startpos $endpos) params e }
   | MATCH; e = expr; LBRACE; option(BAR); cases = separated_nonempty_list(BAR, match_case); RBRACE
