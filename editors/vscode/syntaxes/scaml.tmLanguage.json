@@ -93,7 +93,7 @@
       }
     },
     "directive": {
-      "match": "(#use|#time)\\b",
+      "match": "(#use|#time|#trace)\\b",
       "captures": {
         "1": {
           "name": "keyword.control.import.scaml"

@@ -671,6 +671,44 @@ let mk_timed loc what (e : expression) =
     [ (Nolabel, Ast_helper.Exp.constant ~loc (Ast_helper.Const.string what));
       (Nolabel, Ast_helper.Exp.function_ ~loc [ unit_param ] None (Pfunction_body e)) ]
 
+(* `#trace fn foo x y { body }`: [body] after printing, on each call,
+   `foo called with x = 1, y = 2` (every variable its parameters bind, `_`
+   and `()` none), with the values' `print`. *)
+let trace_counter = ref 0
+
+let mk_traced loc name params (body : expression) =
+  let vars =
+    let found = ref [] in
+    let pat self (p : pattern) =
+      (match p.ppat_desc with Ppat_var { txt; _ } | Ppat_alias (_, { txt; _ }) -> found := txt :: !found | _ -> ());
+      Ast_iterator.default_iterator.pat self p
+    in
+    let it = { Ast_iterator.default_iterator with pat } in
+    List.iter (fun (_, _, p, _) -> it.pat it p) params;
+    List.rev !found
+  in
+  (* each generated name at a location of its own, ghost: the dispatch of
+     trait calls (`print`) is keyed by location *)
+  let fresh () =
+    incr trace_counter;
+    let pos (p : Lexing.position) = { p with pos_cnum = - !trace_counter } in
+    { Location.loc_start = pos loc.Location.loc_start; loc_end = pos loc.Location.loc_end; loc_ghost = true }
+  in
+  let call f arg = let l = fresh () in Ast_helper.Exp.apply ~loc:l (mkident l f) [ (Nolabel, arg) ] in
+  let str s = Ast_helper.Exp.constant ~loc (Ast_helper.Const.string s) in
+  (* the text straight to stdout, only the values through `print` (quoted
+     when strings, see bin/main.ml's [rewrite_dispatch]) *)
+  let text s = Ast_helper.Exp.apply ~loc (mkident loc "scaml_print_string") [ (Nolabel, str s) ] in
+  let shown =
+    List.concat
+      (List.mapi
+         (fun i v -> [ text ((if i > 0 then ", " else " with ") ^ v ^ " = "); call "print" (mkident (fresh ()) v) ])
+         vars)
+  in
+  let newline = Ast_helper.Exp.apply ~loc (mkident loc "scaml_print_newline") [ (Nolabel, mkunit loc) ] in
+  let prints = (text (name ^ " called") :: shown) @ [ newline ] in
+  List.fold_right (fun p acc -> Ast_helper.Exp.sequence ~loc p acc) prints body
+
 (* What `#time` says it computed: its source, as written between [s] and
    [e] (on one line, cut after 60 chars). *)
 let timed_name s e =
@@ -714,7 +752,7 @@ let load_used_file loc path : Parsetree.structure =
 %token <string> OP_ASSIGN OP_OR OP_AND OP_CMP OP_AT OP_CONS OP_ADD OP_MUL OP_POW
 %token <string> STRING
 %token LPAREN RPAREN LBRACE RBRACE COMMA SEMICOLON EQ LBRACK RBRACK
-%token LET IF THEN ELSE FUN ARROW TRUE FALSE FN OP USE TIME TRAIT IMPL TYPE OF
+%token LET IF THEN ELSE FUN ARROW TRUE FALSE FN OP USE TIME TRACE TRAIT IMPL TYPE OF
 %token QUESTION TILDE
 %token <string> INDEX_OP
 %token INDEX_QUERY
@@ -980,6 +1018,11 @@ item:
   | FN; name = IDENT; params = fn_def_params;
     LBRACE; body = block; RBRACE
     { [ mkfn (mkloc $startpos $endpos) name params body ] }
+  (* `#trace fn foo x y { .. }`: each call prints its arguments. *)
+  | TRACE; FN; name = IDENT; params = fn_def_params;
+    LBRACE; body = block; RBRACE
+    { let loc = mkloc $startpos $endpos in
+      [ mkfn loc name params (mk_traced (mkloc $startpos(body) $endpos(body)) name params body) ] }
   | OP; name = op_name; params = fn_params;
     LBRACE; body = block; RBRACE
     {
@@ -1287,6 +1330,10 @@ block:
     { 
       mklocalfn (mkloc $startpos $endpos) name params fbody rest 
     }
+  | TRACE; FN; name = IDENT; params = fn_def_params;
+    LBRACE; fbody = block; RBRACE; rest = block
+    { let loc = mkloc $startpos $endpos in
+      mklocalfn loc name params (mk_traced (mkloc $startpos(fbody) $endpos(fbody)) name params fbody) rest }
   | OP; name = op_name; params = fn_params;
     LBRACE; fbody = block; RBRACE; rest = block
     {

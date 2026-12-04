@@ -573,6 +573,31 @@ doesn't weigh on what's timed and two `#time` in a row compare fairly.
 That compaction isn't counted in the time shown, but the program still
 pays it, hence the warning above.
 
+## Tracing calls
+
+`#trace` before a `fn` (top-level or local) prints, on each call, the
+arguments it was called with, on the standard output:
+
+```rust
+#trace fn fact n { if n <= 1 then 1 else n * fact (n - 1) }
+
+fn main () {
+    println (fact 3);
+}
+```
+
+```
+fact called with n = 3
+fact called with n = 2
+fact called with n = 1
+6
+```
+
+Every variable the parameters bind is shown, with its `print`: a tuple
+parameter `(name, age)` shows `name` and `age`, an optional or labelled one
+its value; `_` and `()` show nothing. A string is quoted, as in a list
+(`name = "Ada"`, `c = 'a'`). Each argument's type must be printable. Like `#time`, it's a tool to debug: remove it once done.
+
 ---
 
 [← Introduction](00_introduction.md) · [Index](README.md) · [Next: Loops →](02_loops.md)

@@ -1871,6 +1871,15 @@ let rewrite_dispatch ?only (table : (string * int * int, dispatch_target) Hashtb
     match e.pexp_desc with
     | Pexp_ident { txt = Longident.Lident name; _ } ->
       (match Hashtbl.find_opt table (loc_key e.pexp_loc) with
+       (* A `print` made by `#trace` (a ghost location, before the file's
+          start): a string or a char shown quoted, as in a list *)
+       | Some (Plain mod_name) when e.pexp_loc.loc_ghost && e.pexp_loc.loc_start.pos_cnum < 0
+                                    && quoted_showable e.pexp_loc mod_name <> None ->
+         let loc = e.pexp_loc in
+         let fresh = fresh_dispatch_module_name () in
+         Ast_helper.Exp.struct_item ~loc
+           (Ast_helper.Str.module_ ~loc (Ast_helper.Mb.mk ~loc (Location.mkloc (Some fresh) loc) (Option.get (quoted_showable loc mod_name))))
+           (Ast_helper.Exp.ident ~loc (Location.mkloc (Option.get (Longident.unflatten [ fresh; name ])) loc))
        | Some (Plain mod_name) ->
          let qualified = Option.get (Longident.unflatten [ mod_name; name ]) in
          { e with pexp_desc = Pexp_ident (Location.mkloc qualified e.pexp_loc) }

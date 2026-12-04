@@ -1,0 +1,19 @@
+// `#trace fn`: each call prints its arguments (every variable its
+// parameters bind: tuples, optional, labelled), recursive and local ones too.
+
+#trace fn foo x y z { x + y * z }
+
+#trace fn fact n { if n <= 1 then 1 else n * fact (n - 1) }
+
+#trace fn greet (name, age) ?(polite=false) ~sep _ { () }
+
+#trace fn nothing () { 42 }
+
+fn main () {
+  println (foo 1 2 3);
+  println (fact 3);
+  greet ("Ada", 36) ~sep="; " ();
+  #trace fn local l s { len l + len s }
+  println (local [1; 2] "abc");
+  println (nothing ());
+}

@@ -559,6 +559,18 @@ to_char : unsupported on bool.
  
 to_char : unsupported on list.
  
+=== run/trace.scaml
+foo called with x = 1, y = 2, z = 3
+7
+fact called with n = 3
+fact called with n = 2
+fact called with n = 1
+6
+greet called with name = "Ada", age = 36, polite = false, sep = "; "
+local called with l = [ 1; 2 ], s = "abc"
+5
+nothing called
+42
 === run/trait_concrete_params.scaml
 1.
 1.

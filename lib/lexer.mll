@@ -68,6 +68,7 @@ rule raw_token = parse
   | "type" { TYPE }
   | "#use" { USE }
   | "#time" { TIME }
+  | "#trace" { TRACE }
   | "fn"  { FN }
   | "trait" { TRAIT }
   | "impl"  { IMPL }

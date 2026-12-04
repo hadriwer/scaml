@@ -30,6 +30,11 @@ syntax and the standard library may still change between minor versions.
   3.863 ms`. Wall clock, through `unix`, now linked into the executables.
   The memory is compacted before the clock starts (not counted), so that
   successive `#time` compare fairly.
+- `#trace` before a `fn` (top-level or local): each call prints its
+  arguments on stdout, `fact called with n = 3`, recursive calls included.
+  Every variable the parameters bind is shown (a tuple's components, an
+  optional or labelled argument's value), a string quoted
+  (`name = "Ada"`).
 - `main` can take the command line: `fn main argc argv { .. }`, as in C
   (`argv` a `string array` starting with the program's name, `argc` its
   length), `fn main argv { .. }`, or `fn main(argc, argv) { .. }` in the
@@ -119,7 +124,7 @@ syntax and the standard library may still change between minor versions.
 ### Editors
 
 - VS Code and Neovim highlight `ref` as a keyword (`ref 0`), and as a type
-  after `of` (`impl showable of ref`), and `#time` like `#use`.
+  after `of` (`impl showable of ref`), and `#time` and `#trace` like `#use`.
 
 ### Fixed
 
