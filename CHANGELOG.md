@@ -7,6 +7,10 @@ syntax and the standard library may still change between minor versions.
 
 ### Language
 
+- Labelled parameters, OCaml's `~x`: `fn sub ~x ~y { x - y }`, called
+  `sub ~x=10 ~y=1` (or `sub y=1 x=10`), in any order; `sub ~x ~y` passes
+  the variables `x` and `y` under their names. `~x=..` also calls OCaml's
+  functions with labels: `Random.int_in_range ~min=2 ~max=10`.
 - References: `let r = ref 0;`, `r = 1` changes it, `*r` is its value
   (OCaml's `r := 1` and `!r`). `*` is the value where an expression starts
   or after an operator (`*r + 1`, `2 * *r`), a product anywhere else, as

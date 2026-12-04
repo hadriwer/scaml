@@ -1,0 +1,27 @@
+// Labelled parameters (`fn f ~x`), passed as `f ~x=1` or `f x=1`, in any
+// order, `f ~x` passing the variable `x`; also an OCaml function's labels
+// (`Random.int_in_range ~min=2 ~max=10`).
+fn sub ~x ~y { x - y }
+
+// with an optional one and a positional one
+fn clamp ?(lo=0) ~hi v { if v < lo then lo else if v > hi then hi else v }
+
+// generic: the types come from the call
+fn pair ~first ~second { (first, second) }
+
+fn main () {
+  println (sub ~x=10 ~y=1);
+  println (sub y=1 x=10);            // any order, `~` or not
+  let x = 7;
+  let y = 2;
+  println (sub ~x ~y);               // `~x` passes the variable `x`
+  println (clamp ~hi=5 12);
+  println (clamp lo=3 ~hi=5 1);
+  println (pair ~second="b" ~first=1);
+  Random.self_init ();
+  let r = Random.int_in_range ~min=2 ~max=10;
+  println (r >= 2 && r <= 10);
+  let min = 100;
+  let max = 101;
+  println (Random.int_in_range ~min ~max >= 100);
+}

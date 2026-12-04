@@ -63,6 +63,7 @@ rule raw_token = parse
   | "." { DOT }
   | "=" { EQ }
   | "?" { QUESTION }
+  | "~" { TILDE }
   | "|" { BAR } (* alone only: `||`, `|>` stay operators (longest match) *)
   | "type" { TYPE }
   | "#use" { USE }

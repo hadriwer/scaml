@@ -44,6 +44,7 @@ let string_of_token : Parser.token -> string = function
   | Parser.DOT -> Printf.sprintf "DOT"
   | Parser.BAR -> Printf.sprintf "BAR"
   | Parser.QUESTION -> Printf.sprintf "QUESTION"
+  | Parser.TILDE -> Printf.sprintf "TILDE"
   | Parser.INDEX_OP s -> Printf.sprintf "INDEX_OP %s" s
   | Parser.INDEX_QUERY -> Printf.sprintf "INDEX_QUERY"
 

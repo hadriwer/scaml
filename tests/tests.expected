@@ -319,6 +319,15 @@ Some [| 10; 20 |]
 None
 Some "el"
 None
+=== run/labels.scaml
+9
+9
+5
+5
+3
+(1, "b")
+true
+true
 === run/local_generic.scaml
 [ 'a' ]
 (0, 2, [ (0, "a", 0) ])

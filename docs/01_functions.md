@@ -366,6 +366,29 @@ fn main () {
 }
 ```
 
+## Labelled arguments
+
+`~x` makes a parameter labelled, OCaml's `~x`: it must be given, by its
+name, `~x=<value>` (or `x=<value>`, the same), anywhere among the other
+arguments. `~x` alone passes the variable `x` under its own name.
+
+```rust
+fn sub ~x ~y { x - y }
+
+fn main () {
+    println (sub ~x=10 ~y=1);       // 9
+    println (sub ~y=1 ~x=10);       // 9, in any order
+    let x = 7;
+    let y = 2;
+    println (sub ~x ~y);            // 5: ~x is ~x=x
+}
+```
+
+That's also how to call OCaml's functions that take labels, such as
+`Random.int_in_range ~min=1 ~max=6` (OCaml's `~min:1 ~max:6`), or
+`String.ends_with ~suffix=".txt" name`. The value after `=` is a single
+term, as for an optional argument: `~max=(n - 1)`.
+
 ## Indexing operators
 
 `a[i]` calls the operator `[]`, and `a[i] = v` the operator `[]=`: the

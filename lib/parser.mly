@@ -715,7 +715,7 @@ let load_used_file loc path : Parsetree.structure =
 %token <string> STRING
 %token LPAREN RPAREN LBRACE RBRACE COMMA SEMICOLON EQ LBRACK RBRACK
 %token LET IF THEN ELSE FUN ARROW TRUE FALSE FN OP USE TIME TRAIT IMPL TYPE OF
-%token QUESTION
+%token QUESTION TILDE
 %token <string> INDEX_OP
 %token INDEX_QUERY
 %token EOF DOT BAR MATCH FUNCTION INDEX_LBRACK LBRACKBAR BARRBRACK TRY WITH EXCEPTION
@@ -791,6 +791,11 @@ fn_def_params:
 
 fn_def_param:
   | p = param_pattern { (Nolabel, None, p, p.ppat_loc) }
+  (* `~x`: a labelled parameter, passed by name (`f x=1` or `f ~x=1`), in
+     any order with the others; OCaml's `~x`. *)
+  | TILDE; p = IDENT
+    { let loc = mkloc $startpos(p) $endpos(p) in
+      (Labelled p, None, Ast_helper.Pat.var ~loc (Location.mkloc p loc), mkloc $startpos $endpos) }
   | QUESTION; p = IDENT
     { let loc = mkloc $startpos(p) $endpos(p) in
       (Optional p, None, Ast_helper.Pat.var ~loc (Location.mkloc p loc), mkloc $startpos $endpos) }
@@ -1552,6 +1557,13 @@ app:
     { let (s, h, args) = f in (s, h, (Labelled l, e2, $endpos) :: args) }
   | f = app; QUESTION; l = IDENT; EQ; e2 = indexable
     { let (s, h, args) = f in (s, h, (Optional l, e2, $endpos) :: args) }
+  (* `foo ~x=1`, the same as `foo x=1`; and `foo ~x`, the variable `x` passed
+     under its own name (OCaml's `~x`) *)
+  | f = app; TILDE; l = IDENT; EQ; e2 = indexable
+    { let (s, h, args) = f in (s, h, (Labelled l, e2, $endpos) :: args) }
+  | f = app; TILDE; l = IDENT
+    { let (s, h, args) = f in
+      (s, h, (Labelled l, mkident (mkloc $startpos(l) $endpos(l)) l, $endpos) :: args) }
   | e = indexable { ($startpos, e, []) }
 
 atom:
