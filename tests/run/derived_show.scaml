@@ -1,0 +1,48 @@
+// A default `showable` for a type declared without one: constructors
+// (`B 3`, `C (1, "x")`, a lone variant argument in parentheses), records,
+// strings and chars quoted, functions as <fun>, recursive types (in a list
+// too); a type with its own impl keeps it; one with an unprintable field
+// gets none, and still compiles.
+
+type shape { | Circle of float | Rect of float, float | Empty }
+type a tree { | Leaf | Node of a tree, a, a tree }
+type expr { | Num of int | Add of expr, expr | Neg of expr }
+type point { x of int; y of int }
+type person { name of string; initial of char; pos of point; tags of string list }
+type a box { | Box of a }
+type wf { | F of (int -> int) | Label of string }
+type holder { q of int Queue.t }
+
+type color { | Red | Green }
+impl showable of color {
+  fn print c { match c { | Red -> print "rouge" | Green -> print "vert" } }
+  fn println c { print c; println "" }
+}
+
+// a type within itself through a list, an array, an option, a ref, a tuple
+type rose { | Rose of int, rose list }
+type json { | Null | Str of string | Arr of json array | Obj of (string, json) list | Opt of json option | Cell of json ref }
+fn nested () {
+  println (Rose (1, [Rose (2, []); Rose (3, [])]));
+  println (Obj [("a", Arr [| Null; Str "x" |]); ("b", Opt (Some Null)); ("c", Opt None); ("d", Cell (ref Null))]);
+}
+
+fn main () {
+  println (Circle 1.5);
+  println (Rect (2., 3.));
+  println Empty;
+  let t = Node (Node (Leaf, 1, Leaf), 2, Leaf);
+  println t;
+  println [t; Leaf];
+  println (Node (Leaf, "s", Leaf));
+  println (Add (Num 1, Neg (Num 2)));
+  println { x = 1; y = -2 };
+  println { name = "Ada"; initial = 'A'; pos = { x = 0; y = 0 }; tags = ["a"; "b"] };
+  println (Box "x");
+  println [Box 1; Box 2];
+  println (F (^x -> x));
+  println (Label "l");
+  println Red;
+  println (Queue.length { q = Queue.create () }.q);
+  nested ();
+}

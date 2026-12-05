@@ -58,6 +58,26 @@ impl showable of int {
 }
 ```
 
+A type you declare gets a `showable` of its own, written by the compiler
+as you would (Rust's `#[derive(Debug)]`, without asking), unless you write
+one yourself:
+
+```rust
+type a tree { | Leaf | Node of a tree, a, a tree }
+type point { x of int; y of int }
+
+fn main () {
+    println (Node (Leaf, "a", Leaf));   // Node (Leaf, "a", Leaf)
+    println { x = 1; y = 2 };           // { x = 1; y = 2 }
+}
+```
+
+Strings and chars are quoted, a function shows as `<fun>`. A type may
+contain itself directly, or within a list, an array, an option, a ref or a
+tuple (`Rose of int, rose list`). One with a field that has no `print`, or
+containing itself through another type (a `Hashtbl.t`), gets none: write
+it.
+
 ## Modular implicits
 
 Before compiling, SCaml checks the type of every expression and picks the

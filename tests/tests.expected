@@ -122,6 +122,24 @@ false
 true
 false
 Dequeue [ "a"; "b" ]
+=== run/derived_show.scaml
+Circle 1.5
+Rect (2., 3.)
+Empty
+Node (Node (Leaf, 1, Leaf), 2, Leaf)
+[ Node (Node (Leaf, 1, Leaf), 2, Leaf); Leaf ]
+Node (Leaf, "s", Leaf)
+Add (Num 1, Neg (Num 2))
+{ x = 1; y = -2 }
+{ name = "Ada"; initial = 'A'; pos = { x = 0; y = 0 }; tags = [ "a"; "b" ] }
+Box "x"
+[ Box 1; Box 2 ]
+F <fun>
+Label "l"
+rouge
+0
+Rose (1, [ Rose (2, [  ]); Rose (3, [  ]) ])
+Obj [ ("a", Arr [| Null; Str "x" |]); ("b", Opt (Some Null)); ("c", Opt None); ("d", Cell (ref Null)) ]
 === run/destructuring.scaml
 3
 10

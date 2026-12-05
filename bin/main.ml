@@ -3456,6 +3456,217 @@ let warn_stdlib_overrides (stdlib : Parsetree.structure) (user : Parsetree.struc
   let stdlib' = if renames = [] then stdlib else (rename_refs renames).structure (rename_refs renames) stdlib in
   (stdlib', user')
 
+(* A default `showable` for a type the program declares (`type t { | A |
+   B of int }`, or a record) but gives none: written here as SCaml, as the
+   user would, and put right after the type. `A`, `B 3`, `C (1, "x")`, `{
+   x = 1; y = 2 }`: as the stdlib prints an option, strings and chars
+   quoted, a function `<fun>`. Only for a type of at most one parameter
+   whose fields can all be printed (else nothing: a program that never
+   prints it mustn't fail), and never over an `impl showable` of the
+   program's own. *)
+let derive_showable ~(known : Parsetree.structure) (structure : Parsetree.structure) : Parsetree.structure =
+  let prefix = "Showable__" in
+  (* the types some impl already shows (`Showable__btree`, `Showable__Hashtbl't`,
+     a pattern's `Showable__tree'3`) *)
+  let shown = Hashtbl.create 32 in
+  List.iter (fun t -> Hashtbl.replace shown t ()) [ "int"; "float"; "string"; "char"; "bool"; "unit"; "bytes"; "array"; "list"; "option"; "ref" ];
+  List.iter
+    (fun (item : Parsetree.structure_item) ->
+      match item.pstr_desc with
+      | Pstr_module { pmb_name = { txt = Some m; _ }; _ } when String.starts_with ~prefix m ->
+        let t = String.sub m (String.length prefix) (String.length m - String.length prefix) in
+        let t =
+          match String.rindex_opt t '\'' with
+          | Some i when i < String.length t - 1 && String.for_all (fun c -> c >= '0' && c <= '9') (String.sub t (i + 1) (String.length t - i - 1)) ->
+            String.sub t 0 i
+          | _ -> t
+        in
+        Hashtbl.replace shown t ()
+      | _ -> ())
+    (known @ structure);
+  let fields (d : Parsetree.type_declaration) =
+    match d.ptype_kind with
+    | Ptype_variant cds -> Some (`Variant (List.map (fun (cd : Parsetree.constructor_declaration) ->
+        (cd.pcd_name.txt, match cd.pcd_args with Pcstr_tuple tys -> tys | Pcstr_record _ -> [])) cds))
+    | Ptype_record lds -> Some (`Record (List.map (fun (ld : Parsetree.label_declaration) -> (ld.pld_name.txt, ld.pld_type)) lds))
+    | _ -> None
+  in
+  let candidates =
+    List.concat_map
+      (fun (item : Parsetree.structure_item) ->
+        match item.pstr_desc with
+        | Pstr_type (_, decls) ->
+          List.filter_map
+            (fun (d : Parsetree.type_declaration) ->
+              match fields d with
+              | Some f when List.length d.ptype_params <= 1 && not (Hashtbl.mem shown d.ptype_name.txt) -> Some (d.ptype_name.txt, f)
+              | _ -> None)
+            decls
+        | _ -> [])
+      structure
+  in
+  let field_types = function `Variant cs -> List.concat_map snd cs | `Record fs -> List.map snd fs in
+  (* a field can be printed: a function as `<fun>`, else every type in it
+     shown, the types being derived counting (until nothing changes) *)
+  let rec printable (ty : Parsetree.core_type) =
+    match ty.ptyp_desc with
+    | Ptyp_arrow _ | Ptyp_var _ | Ptyp_any -> true
+    | Ptyp_tuple l -> List.length l <= 6 && List.for_all (fun (_, t) -> printable t) l
+    | Ptyp_constr ({ txt; _ }, args) ->
+      Hashtbl.mem shown (SCaml.Type_name.encode (String.concat "." (Longident.flatten txt))) && List.for_all printable args
+    | _ -> false
+  in
+  let derived = Hashtbl.create 8 in
+  let rec fix () =
+    let added = ref false in
+    List.iter
+      (fun (name, f) ->
+        if not (Hashtbl.mem derived name) then begin
+          Hashtbl.replace shown name ();
+          (* itself directly (`Node of a tree`, through `go`), or within a
+             list, an array, an option, a ref or a tuple (`Rose of int, rose
+             list`, printed here element by element); not within another
+             type (`Hashtbl.t`, a type of the program): the impl would need
+             itself as an argument *)
+          let rec mentions (t : Parsetree.core_type) =
+            match t.ptyp_desc with
+            | Ptyp_constr ({ txt = Lident n; _ }, _) when n = name -> true
+            | Ptyp_constr (_, args) -> List.exists mentions args
+            | Ptyp_tuple l -> List.exists (fun (_, t) -> mentions t) l
+            | Ptyp_arrow (_, a, b) -> mentions a || mentions b
+            | _ -> false
+          in
+          let rec nested (t : Parsetree.core_type) =
+            match t.ptyp_desc with
+            | Ptyp_constr ({ txt = Lident n; _ }, args) when n = name -> List.exists mentions args
+            | Ptyp_constr ({ txt = Lident ("list" | "array" | "option" | "ref"); _ }, [ a ]) -> nested a
+            | Ptyp_tuple l -> List.exists (fun (_, t) -> nested t) l
+            | Ptyp_arrow _ -> false
+            | _ -> mentions t
+          in
+          if List.for_all printable (field_types f) && not (List.exists nested (field_types f)) then
+            (Hashtbl.replace derived name (); added := true)
+          else Hashtbl.remove shown name
+        end)
+      candidates;
+    if !added then fix ()
+  in
+  fix ();
+  (* a lone argument of these types in parentheses, `Neg (Num 2)`, `B (Some
+     3)`, which would read otherwise as `Neg Num 2` *)
+  (* with their constructors without argument, shown bare: `B None`, `C Leaf` *)
+  let variants =
+    ("option", [ "None" ]) :: ("ref", [])
+    :: List.concat_map
+         (fun (item : Parsetree.structure_item) ->
+           match item.pstr_desc with
+           | Pstr_type (_, decls) ->
+             List.filter_map
+               (fun (d : Parsetree.type_declaration) ->
+                 match d.ptype_kind with
+                 | Ptype_variant cds ->
+                   Some (d.ptype_name.txt,
+                         List.filter_map (fun (cd : Parsetree.constructor_declaration) ->
+                           if cd.pcd_args = Pcstr_tuple [] then Some cd.pcd_name.txt else None) cds)
+                 | _ -> None)
+               decls
+           | _ -> [])
+         (known @ structure)
+  in
+  let source name f =
+    let rec mentions (t : Parsetree.core_type) =
+      match t.ptyp_desc with
+      | Ptyp_constr ({ txt = Lident n; _ }, _) when n = name -> true
+      | Ptyp_constr (_, args) -> List.exists mentions args
+      | Ptyp_tuple l -> List.exists (fun (_, t) -> mentions t) l
+      | _ -> false
+    in
+    let fresh = ref 0 in
+    let fresh () = incr fresh; Printf.sprintf "y%d" !fresh in
+    let rec value v (ty : Parsetree.core_type) =
+      match ty.ptyp_desc with
+      | Ptyp_arrow _ -> {|print "<fun>"|}
+      | Ptyp_constr ({ txt = Lident "string"; _ }, []) -> Printf.sprintf {|print (Printf.sprintf "%%S" %s)|} v
+      | Ptyp_constr ({ txt = Lident "char"; _ }, []) -> Printf.sprintf {|print (Printf.sprintf "%%C" %s)|} v
+      | Ptyp_constr ({ txt = Lident n; _ }, _) when n = name -> "go " ^ v
+      (* the type itself inside: element by element, as the stdlib would,
+         `go` for itself *)
+      | Ptyp_constr ({ txt = Lident (("list" | "array") as c); _ }, [ a ]) when mentions a ->
+        let i = fresh () and x = fresh () in
+        let o, c = if c = "list" then ("[ ", " ]") else ("[| ", " |]") in
+        Printf.sprintf {|{ print "%s"; iteri (^%s %s -> { if %s > 0 then print "; "; %s }) %s; print "%s" }|} o i x i (value x a) v c
+      | Ptyp_constr ({ txt = Lident "option"; _ }, [ a ]) when mentions a ->
+        let x = fresh () in
+        Printf.sprintf {|match %s { | None -> print "None" | Some %s -> { print "Some "; %s } }|} v x (value x a)
+      | Ptyp_constr ({ txt = Lident "ref"; _ }, [ a ]) when mentions a ->
+        Printf.sprintf {|{ print "ref "; %s }|} (value (Printf.sprintf "(*%s)" v) a)
+      | Ptyp_tuple l when mentions ty ->
+        let xs = List.map (fun _ -> fresh ()) l in
+        Printf.sprintf {|match %s { | (%s) -> { print "("; %s; print ")" } }|} v (String.concat ", " xs)
+          (String.concat {|; print ", "; |} (List.map2 (fun x (_, t) -> value x t) xs l))
+      | _ -> "print " ^ v
+    in
+    let body subject =
+      match f with
+      | `Variant cs ->
+        let case (c, tys) =
+          match tys with
+          | [] -> Printf.sprintf {|| %s -> print "%s"|} c c
+          | [ ({ Parsetree.ptyp_desc = Ptyp_constr ({ txt = Lident n; _ }, _); _ } as ty) ] when List.mem_assoc n variants ->
+            let paren = Printf.sprintf {|{ print "%s ("; %s; print ")" }|} c (value "x0" ty) in
+            (match List.assoc n variants with
+             | [] -> Printf.sprintf {|| %s x0 -> %s|} c paren
+             | consts ->
+               Printf.sprintf {|| %s x0 -> match x0 { | %s -> { print "%s "; %s } | _ -> %s }|} c
+                 (String.concat " | " consts) c (value "x0" ty) paren)
+          | [ ty ] -> Printf.sprintf {|| %s x0 -> { print "%s "; %s }|} c c (value "x0" ty)
+          | _ ->
+            let xs = List.mapi (fun i _ -> Printf.sprintf "x%d" i) tys in
+            Printf.sprintf {|| %s (%s) -> { print "%s ("; %s; print ")" }|} c (String.concat ", " xs) c
+              (String.concat {|; print ", "; |} (List.map2 value xs tys))
+        in
+        Printf.sprintf "match %s { %s }" subject (String.concat " " (List.map case cs))
+      | `Record fs ->
+        Printf.sprintf {|{ print "{ "; %s; print " }" }|}
+          (String.concat {|; print "; "; |}
+             (List.map (fun (l, ty) -> Printf.sprintf {|print "%s = "; %s|} l (value (subject ^ "." ^ l) ty)) fs))
+    in
+    let recursive =
+      List.exists
+        (fun (ty : Parsetree.core_type) ->
+          let found = ref false in
+          let typ self (t : Parsetree.core_type) =
+            (match t.ptyp_desc with Ptyp_constr ({ txt = Lident n; _ }, _) when n = name -> found := true | _ -> ());
+            Ast_iterator.default_iterator.typ self t
+          in
+          let it = { Ast_iterator.default_iterator with typ } in
+          it.typ it ty;
+          !found)
+        (field_types f)
+    in
+    (* a recursive type through a local `go`, of `v`'s type: OCaml would
+       generalize it, and the impl wouldn't be seen to need its elements'
+       `print` (`if false`: never run, only for the types) *)
+    let print_body =
+      if recursive then Printf.sprintf "fn go w { if false then ignore [v; w]; %s }\n    go v" (body "w") else body "v"
+    in
+    Printf.sprintf "impl showable of %s {\n  fn print v {\n    %s\n  }\n  fn println v { print v; println \"\" }\n}\n" name print_body
+  in
+  List.concat_map
+    (fun (item : Parsetree.structure_item) ->
+      match item.pstr_desc with
+      | Pstr_type (_, decls) ->
+        item
+        :: List.concat_map
+             (fun (d : Parsetree.type_declaration) ->
+               let name = d.ptype_name.txt in
+               if Hashtbl.mem derived name then
+                 parse_scaml_string (Printf.sprintf "<showable of %s>" name) (source name (Option.get (fields d)))
+               else [])
+             decls
+      | _ -> [ item ])
+    structure
+
 let usage () =
   Printf.eprintf "Usage: %s [-o <file>] [--tokens] [--verbose|-v] [--keep|-k] [--check-stdlib] <file.scaml>\n       %s --version\n" Sys.argv.(0) Sys.argv.(0);
   exit 1
@@ -3505,7 +3716,7 @@ let () =
     let stdlib_structure = timed "parse stdlib" (fun () -> with_tuple_impls (load_stdlib ())) in
     let user_file_structure = timed "parse user file" (fun () -> parse_scaml_file filename) in
     let stdlib_structure, user_file_structure = warn_stdlib_overrides stdlib_structure user_file_structure in
-    let user_structure = stdlib_structure @ user_file_structure in
+    let user_structure = stdlib_structure @ derive_showable ~known:stdlib_structure user_file_structure in
     let user_structure =
       if check_stdlib then user_structure
       else timed "prune for probe" (fun () -> prune_for_probe filename user_structure)

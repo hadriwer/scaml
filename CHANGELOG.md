@@ -7,6 +7,14 @@ syntax and the standard library may still change between minor versions.
 
 ### Language
 
+- A default `showable` for a type declared without one, written by the
+  compiler (as Rust's `#[derive(Debug)]`): `println (Node (Leaf, "a",
+  Leaf))` prints `Node (Leaf, "a", Leaf)`, a record `{ x = 1; y = 2 }`,
+  strings and chars quoted, a function `<fun>`. An `impl showable` of the
+  program's own takes precedence. A type may contain itself directly, or
+  within a list, an array, an option, a ref or a tuple (`Rose of int, rose
+  list`); one with a field that can't be printed, or containing itself
+  through another type (a `Hashtbl.t`, a type of the program), gets none.
 - `if c then e` without `else`, as in OCaml, when `e` is a `unit`: `if x >
   0 then println "positive";`. In `if a then if b then x else y`, the
   `else` goes with the nearest `if`.
