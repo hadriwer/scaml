@@ -1,0 +1,29 @@
+// Lambdas calling trait methods, kept in a value (a list, an array, a ref):
+// their parameters' types come from where the value is used, through a
+// fold_left / iter / map on it too.
+let top = [ (^x -> x + 1) ; (^x -> x * 2) ];
+
+// A named function calling a trait, kept in a value or renamed.
+fn inc x { x + 1 }
+
+fn named () {
+  let a = [ inc ];
+  let b = [ inc ];
+  println ((List.hd a) 2);
+  println ((List.hd b) 2.5);
+  let g = inc;
+  println (g 2, g 2.5);
+}
+
+fn main () {
+  let l = [ (^x -> x + 1) ; (^x -> x * 2) ];
+  println (fold_left (^acc f -> f acc) 2 l);
+  println (fold_left (^acc f -> f acc) 2 top);
+  iter (^f -> println (f 2)) [ (^x -> x + 1); (^x -> x * 10) ];
+  println (map (^f -> f 1.) [| (^x -> x + 1.5) |]);
+  println ((List.hd l) 5);
+  let r = ref (^s -> s + "!");
+  println ((*r) "hi");
+  named ();
+}
+

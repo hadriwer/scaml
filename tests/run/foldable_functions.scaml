@@ -1,0 +1,16 @@
+// A container of functions (`(int -> int) list`) has the impls that
+// don't look at its elements: `fold_left`, `len`; the callback knows
+// its element type, so the trait calls in it are dispatched.
+fn main () {
+  let fs = [ (^x -> Int.add x 1); (^x -> Int.mul x 2) ];
+  println (fold_left (^acc f -> f acc) 3 fs);
+  println (fold_left (^acc f -> f acc) 3 [| (^x -> Int.add x 1); (^x -> Int.mul x 2) |]);
+  println (len fs);
+  fn sub (x,y) (x',y') { (x - x', y - y') }
+  let ms = [ (^(x, y) -> (Int.neg y, Int.add x 0)) ];
+  let r = fold_left (^acc m -> match acc {
+    | Some _ -> acc
+    | None -> { let t = sub (1,2) (m (3,4)); Some (^p -> sub (m p) t) }
+  }) None ms;
+  match r { | Some f -> println (f (5,6)) | None -> () }
+}

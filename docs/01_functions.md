@@ -269,6 +269,59 @@ let print_double = ^x -> {
 };
 ```
 
+## Functions kept in a value
+
+A function, named or a lambda bound by `let`, is **copied for each type it
+is called with**: `+` in it is picked per copy.
+
+```rust
+fn inc x { x + 1 }
+
+fn main () {
+    let double = ^x -> x * 2;
+    println (inc 2, inc 2.5);          // (3, 3.5)
+    println (double 2, double 2.5);    // (4, 5.)
+}
+```
+
+A **value holding functions** (a list, an array, a ref, a tuple...) isn't
+copied: it exists once, so it has a single type, which **its first use
+fixes**. The lambdas in it learn their parameters' types from there, through
+a `fold_left` or an `iter` on it too:
+
+```rust
+fn main () {
+    let l = [ (^x -> x + 1); (^x -> x * 2) ];
+    println (fold_left (^acc f -> f acc) 2 l);    // 6: `x` is an int
+    // fold_left (^acc f -> f acc) 2.5 l          // error: `l` holds int functions
+}
+```
+
+To use such functions with several types, build the value **inside a
+function**: each copy of the function (one per type it's called with) builds
+its own value, of its own type.
+
+```rust
+fn apply_myoperations x {
+    let l = [ (^x -> x + 1); (^x -> 2 * x) ];
+    fold_left (^acc f -> f acc) x l
+}
+
+fn main () {
+    println (apply_myoperations 2);           // 6
+    println (apply_myoperations 2.54);        // 7.08
+    println (apply_myoperations [2; 3; 4]);   // [ 6; 8; 10 ]
+}
+```
+
+The same for a named function put in a value: `[ inc ]` takes one type,
+two lists `[ inc ]` can take two. Another name for it, `let g = inc`, is a
+function of its own, copied per type like `inc`: `g 2` and `g 2.5` both
+work.
+
+A lambda that is never called has no type to learn: its `+` can't be
+picked, and the error says so (`Can't tell which impl of + ...`).
+
 ## η-reduction
 
 A function that only passes its last arguments on can drop them, as in

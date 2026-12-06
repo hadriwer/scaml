@@ -564,6 +564,9 @@ let protect_bound_vars (typed : Typedtree.structure) =
 let defaultable (ty : Types.type_expr) =
   !default_free_type_vars && not (List.exists (Types.eq_type ty) !protected_vars)
 
+let strip_tpoly_arg (ty : Types.type_expr) =
+  match Types.get_desc ty with Tpoly (t, []) -> t | _ -> ty
+
 let rec classify_texpr (env : Env.t) (ty : Types.type_expr) : type_tree option =
   let ty = Ctype.expand_head env ty in
   match Types.get_desc ty with
@@ -582,6 +585,13 @@ let rec classify_texpr (env : Env.t) (ty : Types.type_expr) : type_tree option =
        let classified = List.map (classify_texpr env) args in
        if List.for_all Option.is_some classified then Some (Ty (n, List.map Option.get classified))
        else None)
+  (* `a -> b` reads as `->` of two parameters: no impl is on it, but a
+     container of functions (`(int -> int) list`) gets its own impls, those
+     that don't look at their elements (`fold_left`, `len`) *)
+  | Tarrow (Nolabel, a, b, _) ->
+    (match (classify_texpr env (strip_tpoly_arg a), classify_texpr env b) with
+     | Some a, Some b -> Some (Ty ("->", [ a; b ]))
+     | _ -> None)
   | _ -> None
 
 (* An arrow's domain comes wrapped as a monomorphic [Tpoly (t, [])];
@@ -858,6 +868,8 @@ type concrete_ref =
 let rec core_of_tree loc (Ty (n, args)) : Parsetree.core_type =
   let args = List.map (core_of_tree loc) args in
   if String.length n > 5 && String.sub n 0 5 = "tuple" then Ast_helper.Typ.tuple ~loc (List.map (fun t -> (None, t)) args)
+  else if n = "->" then
+    (match args with [ a; b ] -> Ast_helper.Typ.arrow ~loc Nolabel a b | _ -> assert false)
   else Ast_helper.Typ.constr ~loc (Location.mkloc (SCaml.Type_name.lid n) loc) args
 
 (* The argument a functor-shaped impl is applied to at a call site: either a
@@ -882,6 +894,74 @@ type functor_arg =
    from *inside* a generic impl's own body -- a direct projection of that
    impl's own functor parameter (`println` -> `X.println`, deferred the
    same way). *)
+(* Each impl module's signature: its types' manifests (`type b = X.a list`)
+   and its values' types, for [Refine]. *)
+let impl_sigs : (string, (string * Parsetree.core_type) list * (string * Parsetree.core_type) list) Hashtbl.t =
+  Hashtbl.create 64
+
+let collect_impl_sigs (structure : Parsetree.structure) =
+  Hashtbl.reset impl_sigs;
+  List.iter
+    (fun (item : Parsetree.structure_item) ->
+      match item.pstr_desc with
+      | Pstr_module { pmb_name = { txt = Some name; _ }; pmb_expr; _ } ->
+        let rec sig_of (me : Parsetree.module_expr) =
+          match me.pmod_desc with
+          | Pmod_functor (_, me) -> sig_of me
+          | Pmod_constraint (_, { pmty_desc = Pmty_signature sg; _ }) -> Some sg
+          | _ -> None
+        in
+        (match sig_of pmb_expr with
+         | Some sg ->
+           let types =
+             List.concat_map
+               (fun (si : Parsetree.signature_item) ->
+                 match si.psig_desc with
+                 | Psig_type (_, ds) ->
+                   List.filter_map
+                     (fun (d : Parsetree.type_declaration) ->
+                       match d.ptype_manifest with Some m when d.ptype_params = [] -> Some (d.ptype_name.txt, m) | _ -> None)
+                     ds
+                 | _ -> [])
+               sg
+           in
+           let vals =
+             List.filter_map
+               (fun (si : Parsetree.signature_item) ->
+                 match si.psig_desc with Psig_value vd -> Some (vd.pval_name.txt, vd.pval_type) | _ -> None)
+               sg
+           in
+           Hashtbl.replace impl_sigs name (types, vals)
+         | None -> ())
+      | _ -> ())
+    structure
+
+let refine_counter = ref 0
+
+(* [Refine]'s type: the method's in [mod_name], its types replaced by their
+   manifests, `X.a` (the functor's parameter) by a type variable, every
+   variable named afresh (an annotation's variables are shared by the whole
+   definition). *)
+let refined_type mod_name method_name =
+  match Hashtbl.find_opt impl_sigs mod_name with
+  | None -> None
+  | Some (types, vals) ->
+    (match List.assoc_opt method_name vals with
+     | None -> None
+     | Some ty ->
+       incr refine_counter;
+       let suffix = Printf.sprintf "__scaml_r%d" !refine_counter in
+       let typ (m : Ast_mapper.mapper) (t : Parsetree.core_type) =
+         match t.ptyp_desc with
+         | Ptyp_constr ({ txt = Lident n; _ }, []) when List.mem_assoc n types -> m.typ m (List.assoc n types)
+         | Ptyp_constr ({ txt = Ldot ({ txt = Lident "X"; _ }, { txt = f; _ }); _ }, []) ->
+           { t with ptyp_desc = Ptyp_var ("x_" ^ f ^ suffix) }
+         | Ptyp_var v -> { t with ptyp_desc = Ptyp_var (v ^ suffix) }
+         | _ -> Ast_mapper.default_mapper.typ m t
+       in
+       let m = { Ast_mapper.default_mapper with typ } in
+       Some (m.typ m ty))
+
 type dispatch_target =
   | Plain of string
   | Functored of string * functor_arg
@@ -892,6 +972,13 @@ type dispatch_target =
   (* A whole dictionary built at the call site, e.g. `Showable__tuple2
      (Showable__string) (Showable__int)` for `println ("a", 1)`. *)
   | DictCall of dict_module
+  (* A call on a known container whose elements aren't known yet (`fold_left
+     f 2 l`, `l` an `('a -> 'b) list`): not dispatched, but its type
+     constrained to the impl's (of that module) for that method, `(fold_left
+     : ('acc -> 'e -> 'acc) -> 'acc -> 'e list -> 'acc)`, so that the
+     callback learns its element type from the container, and the next round
+     the container's elements, from the callback. *)
+  | Refine of string
   (* A call that can never run, on a value of the empty type (see
      [absurd_free_type_vars]), to that many arguments: `fun _ _ -> assert
      false` (taking them, rather than a bare `assert false`, so OCaml doesn't
@@ -1088,6 +1175,15 @@ let harvest_dispatch ?(cache = false)
     match Env.find_module_by_name (Longident.Lident mod_name) env with
     | _ -> true
     | exception Not_found -> false
+  in
+  (* ... and every dictionary it's applied to: `println fs` on an `(int ->
+     int) list` would need a `Showable__->` *)
+  let target_exists env mod_name t =
+    let rec dict_ok (Dict (m, args)) = impl_exists env m && List.for_all dict_ok args in
+    impl_exists env mod_name
+    && (match t with
+        | DictCall d | Functored (_, DictModule d) -> dict_ok d
+        | _ -> true)
   in
   (* `iter f arr` is curried: `App(App(iter, f), arr)`, i.e. *two* nested
      Texp_apply nodes each carrying exactly one argument -- so a call site
@@ -1458,7 +1554,7 @@ let harvest_dispatch ?(cache = false)
                 let arg_tys = List.map (fun (a : Typedtree.expression) -> (a.exp_env, a.exp_type)) dispatch_args in
                 let mod_name, free_values, target = concrete_target name trait_name arity arg_tys type_name arg_trees in
                 (match target with
-                 | Some t when not (target_is_self mod_name) && impl_exists head.exp_env mod_name ->
+                 | Some t when not (target_is_self mod_name) && target_exists head.exp_env mod_name t ->
                    record_entry (loc_key head.exp_loc) t
                  | _ -> ());
                 (* A callback argument passed bare (e.g. `println` in `iter
@@ -1626,7 +1722,22 @@ let harvest_dispatch ?(cache = false)
                        | _ -> ())
                      domains
                  | None -> ())
-              | `None -> ())
+              | `None ->
+                (* the container known, not its elements: see [Refine] *)
+                (match Option.bind self_pos (List.nth_opt dispatch_args) with
+                 | Some (a : Typedtree.expression)
+                   when !current_impl_module = None
+                        && not (List.exists (function (Typedtree.Texp_constraint _, _, _) -> true | _ -> false) head.exp_extra) ->
+                   (match Types.get_desc (Ctype.expand_head a.exp_env a.exp_type) with
+                    | Tconstr (path, _ :: _, _) ->
+                      (match known_type_name path with
+                       | Some n ->
+                         let mod_name = impl_module_name trait_name n in
+                         if Hashtbl.mem impl_sigs mod_name && impl_exists head.exp_env mod_name then
+                           record_entry (loc_key head.exp_loc) (Refine mod_name)
+                       | None -> ())
+                    | _ -> ())
+                 | _ -> ()))
            | _ -> ())
         | _ -> ())
      (* A trait method used as a bare value, not applied and not a callback
@@ -1664,7 +1775,7 @@ let harvest_dispatch ?(cache = false)
                 (match classify_texpr env self_ty with
                  | Some (Ty (type_name, arg_trees)) ->
                    (match concrete_target name trait_name arity arg_tys type_name arg_trees with
-                    | mod_name, _, Some t when not (target_is_self mod_name) && impl_exists e.exp_env mod_name ->
+                    | mod_name, _, Some t when not (target_is_self mod_name) && target_exists e.exp_env mod_name t ->
                       record_entry (loc_key e.exp_loc) t
                     | _ -> ())
                  | None ->
@@ -1810,6 +1921,115 @@ let ungeneralize_self_results trait_methods (abstract_types : (string, string li
     let mapper = { Ast_mapper.default_mapper with expr } in
     mapper.structure mapper structure
 
+(* How many parameters [e] takes up front (`fun a -> fun b -> ..` is 2). *)
+let rec fun_arity (e : Parsetree.expression) =
+  match e.pexp_desc with
+  | Pexp_function (params, _, Pfunction_body body) -> List.length params + fun_arity body
+  | Pexp_function (params, _, Pfunction_cases _) -> List.length params + 1
+  | _ -> 0
+
+(* `let l = [ (^x -> x + 1); (^x -> x * 2) ]`: OCaml would generalize `l`
+   (a value), and a use (`fold_left (^acc f -> f acc) 2 l`) would never tell
+   the lambdas that `x` is an `int`, so their `+` would stay unresolved. As
+   `Fun.id [ .. ]`, an application, `l` stays monomorphic and does. Only a
+   value that isn't itself a function (a named lambda is cloned per use)
+   and holds a lambda calling a trait method. *)
+let ungeneralize_lambda_values (method_names : string list) (structure : Parsetree.structure) =
+  (* the trait methods, and the functions calling one (or one of those):
+     `[ inc ]`, `fn inc x { x + 1 }`, is like `[ (^x -> x + 1) ]` *)
+  let callers = Hashtbl.create 64 in
+  List.iter (fun n -> Hashtbl.replace callers n ()) method_names;
+  let calls_method (e : Parsetree.expression) =
+    let found = ref false in
+    let expr self (e : Parsetree.expression) =
+      (match e.pexp_desc with
+       | Pexp_ident { txt = Longident.Lident n; _ } when Hashtbl.mem callers n -> found := true
+       | _ -> ());
+      Ast_iterator.default_iterator.expr self e
+    in
+    let it = { Ast_iterator.default_iterator with expr } in
+    it.expr it e;
+    !found
+  in
+  let functions = ref [] in
+  let value_binding self (vb : Parsetree.value_binding) =
+    (match vb.pvb_pat.ppat_desc, vb.pvb_expr.pexp_desc with
+     | Ppat_var { txt; _ }, Pexp_function _ -> functions := (txt, vb.pvb_expr) :: !functions
+     | _ -> ());
+    Ast_iterator.default_iterator.value_binding self vb
+  in
+  let it = { Ast_iterator.default_iterator with value_binding } in
+  it.structure it structure;
+  let rec fix () =
+    let added =
+      List.fold_left
+        (fun added (n, body) ->
+          if (not (Hashtbl.mem callers n)) && calls_method body then (Hashtbl.replace callers n (); true) else added)
+        false !functions
+    in
+    if added then fix ()
+  in
+  fix ();
+  (* only plain parameters (not `~x`, `?x`): passed on as such *)
+  let rec unlabelled (e : Parsetree.expression) =
+    match e.pexp_desc with
+    | Pexp_function (params, _, body) ->
+      List.for_all (fun (p : Parsetree.function_param) -> match p.pparam_desc with Pparam_val (Nolabel, _, _) -> true | _ -> false) params
+      && (match body with Pfunction_body b -> (match b.pexp_desc with Pexp_function _ -> unlabelled b | _ -> true) | Pfunction_cases _ -> true)
+    | _ -> true
+  in
+  let rec holds_lambda (e : Parsetree.expression) =
+    match e.pexp_desc with
+    | Pexp_function _ -> calls_method e
+    | Pexp_ident { txt = Longident.Lident n; _ } -> Hashtbl.mem callers n
+    | Pexp_construct (_, Some a) | Pexp_variant (_, Some a) | Pexp_constraint (a, _) -> holds_lambda a
+    | Pexp_tuple l -> List.exists (fun (_, a) -> holds_lambda a) l
+    | Pexp_array l -> List.exists holds_lambda l
+    | Pexp_record (fs, _) -> List.exists (fun (_, a) -> holds_lambda a) fs
+    | _ -> false
+  in
+  let wrap (vb : Parsetree.value_binding) =
+    let e = vb.pvb_expr in
+    match e.pexp_desc with
+    (* another name for a function calling a trait (`let g = inc`): a
+       function of its own, `^x -> inc x`, cloned per use like it *)
+    | Pexp_ident { txt = Longident.Lident n; _ }
+      when Hashtbl.mem callers n && List.mem_assoc n !functions && fun_arity (List.assoc n !functions) > 0
+           && unlabelled (List.assoc n !functions) ->
+      (* an empty span: not the name's own, by which its uses are found *)
+      let loc = { e.pexp_loc with loc_ghost = true; loc_end = e.pexp_loc.loc_start } in
+      let xs = List.init (fun_arity (List.assoc n !functions)) (Printf.sprintf "scaml_eta%d") in
+      let params =
+        List.map (fun x -> { Parsetree.pparam_loc = loc; pparam_desc = Pparam_val (Nolabel, None, Ast_helper.Pat.var ~loc (Location.mkloc x loc)) }) xs
+      in
+      let call = Ast_helper.Exp.apply ~loc e (List.map (fun x -> (Asttypes.Nolabel, Ast_helper.Exp.ident ~loc (Location.mkloc (Longident.Lident x) loc))) xs) in
+      { vb with pvb_expr = Ast_helper.Exp.function_ ~loc params None (Pfunction_body call) }
+    (* a function itself, or another name: as is *)
+    | Pexp_function _ | Pexp_ident _ -> vb
+    | _ when holds_lambda e ->
+      let loc = { e.pexp_loc with loc_ghost = true } in
+      { vb with
+        pvb_expr =
+          Ast_helper.Exp.apply ~loc
+            (Ast_helper.Exp.ident ~loc (Location.mkloc (Option.get (Longident.unflatten [ "Fun"; "id" ])) loc))
+            [ (Nolabel, e) ] }
+    | _ -> vb
+  in
+  let expr (m : Ast_mapper.mapper) (e : Parsetree.expression) =
+    match e.pexp_desc with
+    | Pexp_let (rf, vbs, body) ->
+      let e = { e with pexp_desc = Pexp_let (rf, List.map wrap vbs, body) } in
+      Ast_mapper.default_mapper.expr m e
+    | _ -> Ast_mapper.default_mapper.expr m e
+  in
+  let structure_item (m : Ast_mapper.mapper) (item : Parsetree.structure_item) =
+    match item.pstr_desc with
+    | Pstr_value (rf, vbs) -> Ast_mapper.default_mapper.structure_item m { item with pstr_desc = Pstr_value (rf, List.map wrap vbs) }
+    | _ -> Ast_mapper.default_mapper.structure_item m item
+  in
+  let mapper = { Ast_mapper.default_mapper with expr; structure_item } in
+  mapper.structure mapper structure
+
 let fresh_dispatch_module_counter = ref 0
 
 let fresh_dispatch_module_name () =
@@ -1887,6 +2107,10 @@ let rewrite_dispatch ?only (table : (string * int * int, dispatch_target) Hashtb
          let qualified = Option.get (Longident.unflatten [ dict_mod; method_name ]) in
          { e with pexp_desc = Pexp_ident (Location.mkloc qualified e.pexp_loc) }
        | Some (Overload fname) -> { e with pexp_desc = Pexp_ident (Location.mkloc (Longident.Lident fname) e.pexp_loc) }
+       | Some (Refine mod_name) ->
+         (match refined_type mod_name name with
+          | Some ty -> Ast_helper.Exp.constraint_ ~loc:{ e.pexp_loc with loc_ghost = true } e ty
+          | None -> e)
        | Some (Absurd n) ->
          let loc = e.pexp_loc in
          let body = Ast_helper.Exp.assert_ ~loc (Ast_helper.Exp.construct ~loc (Location.mkloc (Longident.Lident "false") loc) None) in
@@ -2219,8 +2443,25 @@ let collapse_spaces s =
    inside a monomorphized clone (e.g. the stdlib's `sum` specialized for the
    caller's types) is reported at the user's call that caused it, with the
    clone's own location kept as a detail. *)
+(* Every trait method, with its trait (filled once the traits are read). *)
+let method_traits : (string, string) Hashtbl.t = Hashtbl.create 64
+
 let report_type_error exn =
   match exn with
+  (* A trait method still unresolved where nothing recorded why: the types
+     it's called on were never known (`ref (^x -> x + 1)`, never used) *)
+  | Env.Error (Lookup_error (loc, _, Unbound_value (Lident name, _)))
+    when Hashtbl.mem method_traits name && not (Hashtbl.mem trait_calls (loc_key loc)) ->
+    let shown = match SCaml.Op_names.prettify name with p when p = name -> "`" ^ name ^ "`" | p -> p in
+    let main =
+      Printf.sprintf "Can't tell which impl of %s (trait `%s`) to use here: nothing in the program says what types it's called on"
+        shown (Hashtbl.find method_traits name)
+    in
+    let sub =
+      [ Location.msg
+          "Hint: a lambda's parameter (`^x -> x + 1`) learns its type from the calls of that lambda; if it's never called, or kept where its calls don't reach it, use a typed function (`Int.add x 1`)" ]
+    in
+    Location.print_report Format.err_formatter { (Location.error ~loc main) with sub }
   | Env.Error (Lookup_error (loc, _, Unbound_value (Lident name, _)))
     when (match Hashtbl.find_opt trait_calls (loc_key loc) with Some (n, _, _, _) -> n = name | None -> false) ->
     (* An unresolved trait method call (see [trait_calls]), not a real
@@ -2388,6 +2629,15 @@ let probe_refine : (Parsetree.structure_item -> Typedtree.structure_item list ->
 
 (* The user structure as the last probe typed it, refined items included. *)
 let probe_refined : Parsetree.structure ref = ref []
+
+(* [f] without OCaml's warnings: those of a probe round are about a program
+   not yet resolved (`f (5, 6)` on a stub's result, "this argument will not
+   be used"), each one printed again round after round. The final typing
+   gives the real ones, once. *)
+let quietly f =
+  let saved = Warnings.backup () in
+  ignore (Warnings.parse_options false "-a");
+  Fun.protect ~finally:(fun () -> Warnings.restore saved) f
 
 let probe_typecheck env (methods : (string * string * string list * (string * int) option list) list) (user_structure : Parsetree.structure) : Typedtree.structure =
   let probe_structure = build_probe_prelude methods @ user_structure @ [ entry_point ] in
@@ -2578,13 +2828,6 @@ let generic_functions (method_names : string list) (structure : Parsetree.struct
     if List.length acc' = List.length acc then acc else fix acc'
   in
   fix []
-
-(* How many parameters [e] takes up front (`fun a -> fun b -> ..` is 2). *)
-let rec fun_arity (e : Parsetree.expression) =
-  match e.pexp_desc with
-  | Pexp_function (params, _, Pfunction_body body) -> List.length params + fun_arity body
-  | Pexp_function (params, _, Pfunction_cases _) -> List.length params + 1
-  | _ -> 0
 
 (* The first [n] parameter types of a (possibly instantiated) function type. *)
 let rec arrow_params n (ty : Types.type_expr) =
@@ -2999,7 +3242,7 @@ let monomorphize (method_names : string list) (cache : (string, string) Hashtbl.
    top-level function's name (the stdlib's `op |> f g { g f }` vs a user's
    `fn f`) doesn't count as a use of it. *)
 let used_toplevel_bindings env methods (structure : Parsetree.structure) =
-  let typed = probe_typecheck env methods structure in
+  let typed = quietly (fun () -> probe_typecheck env methods structure) in
   let owners = Ident.Tbl.create 256 in
   List.iteri
     (fun i (item : Typedtree.structure_item) ->
@@ -3805,6 +4048,11 @@ let () =
       else begin
         let abstract_types = collect_trait_abstract_types user_structure in
         let user_structure = ungeneralize_self_results trait_methods abstract_types (collect_overloads user_structure) user_structure in
+        let user_structure =
+          ungeneralize_lambda_values (List.map (fun (n, _, _, _) -> n) trait_methods) user_structure
+        in
+        collect_impl_sigs user_structure;
+        List.iter (fun (n, t, _, _) -> Hashtbl.replace method_traits n t) trait_methods;
         let ctor_methods = collect_ctor_methods user_structure in
         let overloads = collect_overloads user_structure in
         (* Each round's rewrite gives the next probe real types for what it
@@ -3861,7 +4109,7 @@ let () =
           if local then probe_refine := Some (refine dict_requirements);
           let typed_probe =
             Fun.protect ~finally:(fun () -> probe_refine := None)
-              (fun () -> timed "probe typecheck" (fun () -> probe_typecheck env trait_methods structure))
+              (fun () -> timed "probe typecheck" (fun () -> quietly (fun () -> probe_typecheck env trait_methods structure)))
           in
           let structure = if local then !probe_refined else structure in
           if !default_free_type_vars then protect_bound_vars typed_probe;
@@ -3892,9 +4140,13 @@ let () =
         in
         let resolved = rounds 32 (Hashtbl.create 16) user_structure in
         let resolved = timed "drop unused generics" (fun () -> drop_unused_generics env trait_methods method_names resolved) in
+        (* Accepted, typed once more with the warnings on: only now are
+           they about the program as it will be compiled. *)
         let typechecks s =
-          match Typemod.type_structure env (s @ [ entry_point ]) with
-          | (typed, _, _, _, _) -> typechecked := Some s; typed_final := Some typed; true
+          match quietly (fun () -> Typemod.type_structure env (s @ [ entry_point ])) with
+          | _ ->
+            let typed, _, _, _, _ = Typemod.type_structure env (s @ [ entry_point ]) in
+            typechecked := Some s; typed_final := Some typed; true
           | exception _ -> false
         in
         if timed "check resolved" (fun () -> typechecks resolved) then resolved

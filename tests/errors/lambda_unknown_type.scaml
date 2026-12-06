@@ -1,0 +1,5 @@
+// A lambda never called: nothing tells what `+` is on.
+fn main () {
+  let r = ref (^x -> x + 1);
+  println 1;
+}

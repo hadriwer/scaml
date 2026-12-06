@@ -250,6 +250,11 @@ Range from 0 to 3 excluded. With a step of 1.
 [| 150.; 0.2 |]
 4
 true
+=== run/foldable_functions.scaml
+8
+8
+2
+(-11, 6)
 === run/function_clone.scaml
 2
 === run/generic_for_callback.scaml
@@ -357,6 +362,17 @@ None
 (1, "b")
 true
 true
+=== run/lambda_values.scaml
+6
+6
+3
+20
+[| 2.5 |]
+6
+hi!
+3
+3.5
+(3, 3.5)
 === run/local_generic.scaml
 [ 'a' ]
 (0, 2, [ (0, "a", 0) ])
@@ -628,6 +644,11 @@ exit 1
 File "errors/impl_one_param_dict.scaml", lines 1-4, characters 0-1:
 Error: This impl uses trait `showable` on its parameter `k` only: with several parameters, it must use one on each of them
 exit 1
+=== errors/lambda_unknown_type.scaml
+File "errors/lambda_unknown_type.scaml", line 3, characters 23-24:
+Error: Can't tell which impl of `+` (trait `arithm`) to use here: nothing in the program says what types it's called on
+Hint: a lambda's parameter (`^x -> x + 1`) learns its type from the calls of that lambda; if it's never called, or kept where its calls don't reach it, use a typed function (`Int.add x 1`)
+exit 1
 === errors/main_three_params.scaml
 File "errors/main_three_params.scaml", line 3, characters 0-20:
 Error: `main` takes `()`, or the command line: write `fn main () { ... }`, `fn main argv { ... }` or `fn main argc argv { ... }`
@@ -668,6 +689,10 @@ exit 1
 === errors/or_pattern_vars.scaml
 File "errors/or_pattern_vars.scaml", line 3, characters 26-47:
 Error: Variable a must occur on both sides of this | pattern
+exit 1
+=== errors/print_function_list.scaml
+File "errors/print_function_list.scaml", line 3, characters 2-9:
+Error: No impl of `println` (trait `showable`) for (int -> int) list
 exit 1
 === errors/ref_argument.scaml
 File "errors/ref_argument.scaml", line 5, characters 10-11:

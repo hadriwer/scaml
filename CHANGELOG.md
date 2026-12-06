@@ -139,6 +139,27 @@ syntax and the standard library may still change between minor versions.
 
 ### Fixed
 
+- A container of functions (`(int -> int) list`, `(.. -> ..) array`) had
+  no impl of anything: a function type couldn't be read for the dispatch.
+  `fold_left`, `iter`, `len`... now work on it, and its callback knows its
+  element type (the trait calls in it were cloned with unknown types, read
+  as `unit`: `No impl of - for int, unit`, reported in another function).
+  `println` of one says there's no `print` for it, at the call.
+- A lambda calling a trait method, kept in a value (`let l = [ (^x -> x +
+  1); (^x -> x * 2) ]`, a ref, an array...), never learnt its parameter's
+  type from the value's uses: OCaml generalized the value, and `+` stayed
+  unresolved (`Unbound value +`). The value now stays monomorphic, and a
+  `fold_left`, `iter`, `map`... on a list or an array whose elements aren't
+  known yet relates them to its callback's: `fold_left (^acc f -> f acc) 2
+  l` is `6`. The same for a function calling a trait kept in a value
+  (`[ inc ]`, `fn inc x { x + 1 }`), and another name for one (`let g =
+  inc`, now a function of its own, cloned per use like `inc`: `g 2` and `g
+  2.5` both work). When nothing tells the types (a lambda never called),
+  the error says so instead of `Unbound value`.
+- OCaml's warnings were printed for every typing round, about a program
+  not yet resolved (`Warning 20`, "this argument will not be used", on a
+  call to a function from a `fold_left` not yet dispatched): only those of
+  the final typing now.
 - `let d = a - b;` (any arithmetic operator) was compiled to `(fun d ->
   ..) (a - b)`: the rewrite meant for a trait method picked from its
   result's type (`let l = init 1 2`) also took the operators of `arithm`,
