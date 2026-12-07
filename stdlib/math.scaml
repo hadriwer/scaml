@@ -93,3 +93,58 @@ fn euc_dist2d (x1,y1) (x2,y2) {
 fn euc_dist c1 c2 {
   sqrt (sum 0. (map2 (^pi qi -> (pi - qi)**2) c1 c2))
 }
+
+fn pow_mod a d n {
+  fn aux base e acc {
+    if e == 0 then acc
+    else if e % 2 == 1 then
+      aux ((base * base) % n) (e / 2) ((acc * base) % n)
+    else
+      aux ((base * base) % n) (e / 2) acc
+  }
+  aux (a % n) d 1
+}
+
+fn decomp s d {
+    if d % 2 == 0
+    then
+      decomp (s+1) (d/2)
+    else
+      (s, d)
+}
+
+fn temoin_miller n a {
+  let (s, d) = decomp 0 (n - 1);
+  fn aux i x {
+    if i >= (s - 1) then true
+    else {
+      let nx = (x*x) % n;
+      if nx == (n - 1) then false
+      else aux (i+1) nx
+    }
+  }
+  let x = pow_mod a d n;
+  if x == 1 || x == (n-1) then false
+  else aux 0 x
+}
+
+fn miller_rabin ?(k=25) n {
+  fn aux i {
+    if i >= k then true
+    else {
+      let temoin = Random.int_in_range ~min:2 ~max:(n - 2);
+      if temoin_miller n temoin 
+      then 
+        false
+      else
+        aux (i+1)
+    }
+  }
+  if n < 2 then false
+  else if n == 2 || n == 3 then true
+  else if n % 2 == 0 then false
+  else
+    if k <= 1 then failwith "error miller_rabin : choose a k >= 3"
+    else
+      aux 0
+}

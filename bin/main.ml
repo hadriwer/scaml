@@ -1501,17 +1501,20 @@ let harvest_dispatch ?(cache = false)
                      element type (`print (i, a)` inside `showable of rle`,
                      an `int * X.a`): each component known or that field. *)
                   | Ttuple components ->
-                    let comps =
-                      List.map
-                        (fun (_, t) ->
-                          match classify_texpr a.exp_env t with
-                          | Some tree -> Some (`Known tree)
-                          | None ->
-                            (match Types.get_desc (Ctype.expand_head a.exp_env t) with
-                             | Tconstr (p, [], _) -> Option.map (fun f -> `Field f) (path_is_x_field p)
-                             | _ -> None))
-                        components
+                    (* A component may itself be a tuple (`X.a * (X.a *
+                       X.a)`): classified the same way, recursively. *)
+                    let rec comp_of t =
+                      match classify_texpr a.exp_env t with
+                      | Some tree -> Some (`Known tree)
+                      | None ->
+                        (match Types.get_desc (Ctype.expand_head a.exp_env t) with
+                         | Tconstr (p, [], _) -> Option.map (fun f -> `Field f) (path_is_x_field p)
+                         | Ttuple inner when List.length inner <= 6 ->
+                           let cs = List.map (fun (_, t) -> comp_of t) inner in
+                           if List.for_all Option.is_some cs then Some (`Sub (List.map Option.get cs)) else None
+                         | _ -> None)
                     in
+                    let comps = List.map (fun (_, t) -> comp_of t) components in
                     if List.for_all Option.is_some comps then `TupleX (List.map Option.get comps) else `None
                   | _ -> `None)
              in
@@ -1606,17 +1609,17 @@ let harvest_dispatch ?(cache = false)
                   let m, args = impl_for trait tree in
                   Dict (m, List.map2 dict_for (arg_traits m trait (List.length args)) args)
                 in
-                let comp_dicts =
-                  List.map
-                    (function
-                      | `Known tree -> dict_for trait_name tree
-                      | `Field field ->
-                        (match !current_impl_module with
-                         | Some mod_name -> add_dict_requirement mod_name (field, trait_name)
-                         | None -> ());
-                        Dict (dict_param field, []))
-                    comps
+                let rec comp_dict = function
+                  | `Known tree -> dict_for trait_name tree
+                  | `Field field ->
+                    (match !current_impl_module with
+                     | Some mod_name -> add_dict_requirement mod_name (field, trait_name)
+                     | None -> ());
+                    Dict (dict_param field, [])
+                  | `Sub cs ->
+                    Dict (impl_module_name trait_name (Printf.sprintf "tuple%d" (List.length cs)), List.map comp_dict cs)
                 in
+                let comp_dicts = List.map comp_dict comps in
                 record_entry (loc_key head.exp_loc)
                   (DictCall (Dict (impl_module_name trait_name (Printf.sprintf "tuple%d" (List.length comps)), comp_dicts)))
               | `TupleX _ -> ()
