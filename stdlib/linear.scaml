@@ -1,0 +1,276 @@
+//**************************************************************************//
+//                                                                          //
+//                                  SCaml                                   //
+//                                                                          //
+//   Hadrien Lagier (wer)                                                   //
+//   Claude (Anthropic), co-author                                          //
+//                                                                          //
+//   Copyright (c) 2026 wer                                                 //
+//                                                                          //
+//   This file is distributed under the terms of the MIT License,           //
+//   see the file LICENSE at the root of the project.                       //
+//                                                                          //
+//**************************************************************************//
+
+// Linear expressions and equations, written as in maths:
+//
+//   let x = var "x";
+//   let y = var "y";
+//   solve [ 2 * x + y =: 4 ; x - y =: -1 ]    // Unique [ ("x", 1.); ("y", 2.) ]
+
+// An expression as written: built by the operators below, never by hand.
+type linexpr {
+  | Var of string
+  | Const of float
+  | Add of linexpr, linexpr
+  | Sub of linexpr, linexpr
+  | Scale of float, linexpr
+}
+
+// `lhs =: rhs`
+type equation { lhs of linexpr; rhs of linexpr }
+
+fn var name { Var name }
+
+// A number or an expression, as an expression.
+trait linearizable {
+  type a
+  fn lin of a -> linexpr
+}
+
+impl linearizable of linexpr { fn lin e { e } }
+impl linearizable of int { fn lin i { Const (to_float i) } }
+impl linearizable of float { fn lin f { Const f } }
+
+// ---------------------------------------------------------------------------
+// Normal form: `c1 * x1 + c2 * x2 + ... + k`, as ([(x1, c1); ...], k), the
+// variables sorted, no zero coefficient.
+
+fn add_term terms (v, c) {
+  match terms {
+  | [] -> [(v, c)]
+  | (v', c') :: rest ->
+    if v' == v then (v, c + c') :: rest else (v', c') :: add_term rest (v, c)
+  }
+}
+
+fn combine k (t1, c1) (t2, c2) {
+  let terms = List.fold_left (^acc (v, c) -> add_term acc (v, k * c)) t1 t2;
+  (List.filter (^(_, c) -> c != 0.) terms, c1 + k * c2)
+}
+
+fn normal_form e {
+  let (terms, c) = match e {
+  | Var v -> ([(v, 1.)], 0.)
+  | Const c -> ([], c)
+  | Add (a, b) -> combine 1. (normal_form a) (normal_form b)
+  | Sub (a, b) -> combine (-1.) (normal_form a) (normal_form b)
+  | Scale (k, a) -> {
+      let (t, c) = normal_form a;
+      (List.map (^(v, c) -> (v, k * c)) t, k * c)
+    }
+  };
+  (List.sort (^(v1, _) (v2, _) -> compare v1 v2) (List.filter (^(_, c) -> c != 0.) terms), c)
+}
+
+// The constant an expression is, if it has no variable.
+fn constant_of e {
+  match normal_form e { | ([], c) -> Some c | _ -> None }
+}
+
+// `e` with every variable replaced by its value in `env` (a variable not
+// in it raises `Not_found`).
+fn eval env e {
+  let (terms, c) = normal_form e;
+  List.fold_left (^acc (v, k) -> acc + k * List.assoc v env) c terms
+}
+
+// The variables of an expression, sorted.
+fn variables e { List.map fst (fst (normal_form e)) }
+
+// The coefficient of `v` in `e` (0 if absent).
+fn coeff v e {
+  match List.assoc_opt v (fst (normal_form e)) { | Some c -> c | None -> 0. }
+}
+
+// ---------------------------------------------------------------------------
+// Operators: `+`, `-` between expressions and numbers, `*` and `/` by a
+// number. `x * y` is not linear: an error, unless one side is a constant.
+
+fn times a b {
+  match (constant_of a, constant_of b) {
+  | (Some k, _) -> Scale (k, b)
+  | (_, Some k) -> Scale (k, a)
+  | _ -> failwith "linear: a product of two variables is not linear"
+  }
+}
+
+fn divide a b {
+  match constant_of b {
+  | Some k -> Scale (1. / k, a)
+  | None -> failwith "linear: dividing by a variable is not linear"
+  }
+}
+
+impl arithm of linexpr, linexpr {
+  op + a b { Add (a, b) }
+  op - a b { Sub (a, b) }
+  op * a b { times a b }
+  op / a b { divide a b }
+  op % a b { failwith "linear: no % on expressions" }
+}
+
+impl arithm of linexpr, int {
+  op + a b { Add (a, lin b) }
+  op - a b { Sub (a, lin b) }
+  op * a b { times a (lin b) }
+  op / a b { divide a (lin b) }
+  op % a b { failwith "linear: no % on expressions" }
+}
+
+impl arithm of linexpr, float {
+  op + a b { Add (a, lin b) }
+  op - a b { Sub (a, lin b) }
+  op * a b { times a (lin b) }
+  op / a b { divide a (lin b) }
+  op % a b { failwith "linear: no % on expressions" }
+}
+
+impl arithm of int, linexpr {
+  op + a b { Add (lin a, b) }
+  op - a b { Sub (lin a, b) }
+  op * a b { times (lin a) b }
+  op / a b { divide (lin a) b }
+  op % a b { failwith "linear: no % on expressions" }
+}
+
+impl arithm of float, linexpr {
+  op + a b { Add (lin a, b) }
+  op - a b { Sub (lin a, b) }
+  op * a b { times (lin a) b }
+  op / a b { divide (lin a) b }
+  op % a b { failwith "linear: no % on expressions" }
+}
+
+// An equation, between expressions or numbers: `2 * x + y =: 4`.
+op =: a b { { lhs = lin a; rhs = lin b } }
+
+// ---------------------------------------------------------------------------
+// Printing: the normal form, `2 * x + y - 3`.
+
+fn print_number k {
+  if Float.is_integer k then print (Float.to_int k) else print k
+}
+
+fn print_linear e {
+  let (terms, c) = normal_form e;
+  iteri (^i (v, k) -> {
+    if i == 0 then { if k < 0. then print "-" }
+    else print (if k < 0. then " - " else " + ");
+    let a = Float.abs k;
+    if a != 1. then { print_number a; print " * " };
+    print v
+  }) terms;
+  if terms == [] then print_number c
+  else if c != 0. then { print (if c < 0. then " - " else " + "); print_number (Float.abs c) }
+}
+
+impl showable of linexpr {
+  fn print e { print_linear e }
+  fn println e { print_linear e; println "" }
+}
+
+impl showable of equation {
+  fn print q { print_linear q.lhs; print " = "; print_linear q.rhs }
+  fn println q { print q; println "" }
+}
+
+// ---------------------------------------------------------------------------
+// Solving: Gauss-Jordan elimination, with partial pivoting.
+
+// What `solve` finds (after `showable of linexpr`, which its print uses). `Infinite`: every variable as an expression of the
+// free ones (which stand for themselves), `[ ("x", -y + 1); ("y", y) ]`:
+// one solution per value given to them (see `pick`).
+type solution {
+  | Unique of (string, float) list
+  | NoSolution
+  | Infinite of (string, linexpr) list
+}
+
+// `true` if `e` holds for these values (up to rounding).
+fn satisfies env q { Float.abs (eval env q.lhs - eval env q.rhs) < 1e-9 }
+
+fn solve eqs {
+  let eps = 1e-9;
+  // every equation as `terms = k`: lhs - rhs, its constant moved right
+  let forms = List.map (^q -> normal_form (Sub (q.lhs, q.rhs))) eqs;
+  let vars = List.sort_uniq compare (List.concat_map (^(t, _) -> List.map fst t) forms);
+  let n = len vars;
+  let rows = Array.of_list (List.map (^(t, c) -> {
+    let row = Array.make (n + 1) 0.;
+    iteri (^j v -> match List.assoc_opt v t { | Some k -> row[j] = k | None -> () }) vars;
+    row[n] = 0. - c;
+    row
+  }) forms);
+  let m = len rows;
+  // `pivots[j]`: the row of variable `j`'s pivot, if any
+  let pivots = Array.make n (-1);
+  let r = ref 0;
+  for (0..n) (^j -> {
+    if *r < m then {
+      // the row from `r` on with the largest coefficient for `j`
+      let best = fold_left (^b i -> if Float.abs rows[i][j] > Float.abs rows[b][j] then i else b) (*r) ((*r)..m);
+      if Float.abs rows[best][j] > eps then {
+        let tmp = rows[best];
+        rows[best] = rows[*r];
+        rows[*r] = tmp;
+        let p = rows[*r][j];
+        for (0..=n) (^k -> rows[*r][k] = rows[*r][k] / p);
+        for (0..m) (^i -> {
+          if i != *r then {
+            let f = rows[i][j];
+            if f != 0. then for (0..=n) (^k -> rows[i][k] = rows[i][k] - f * rows[*r][k])
+          }
+        });
+        pivots[j] = *r;
+        r += 1
+      }
+    }
+  });
+  // a row `0 = k`, k not 0: no solution
+  if exists (^i -> Float.abs rows[i][n] > eps) ((*r)..m) then NoSolution
+  else if exists (^p -> p < 0) pivots then {
+    // a pivot variable: its row's constant, minus its free variables' terms
+    Infinite (List.mapi (^j v -> {
+      if pivots[j] < 0 then (v, Var v)
+      else {
+        let row = rows[pivots[j]];
+        let e = fold_left (^acc (f, k) -> if Float.abs k > eps then Sub (acc, Scale (k, Var f)) else acc)
+          (Const row[n]) (List.filteri (^k _ -> pivots[k] < 0) (List.mapi (^k v -> (v, row[k])) vars));
+        (v, e)
+      }
+    }) vars)
+  }
+  else Unique (List.mapi (^j v -> (v, rows[pivots[j]][n])) vars)
+}
+
+// The free variables of a solution: none for a `Unique` one.
+fn free_variables sol {
+  match sol {
+  | Infinite exprs -> List.filter_map (^(v, e) -> match e { | Var w -> if w == v then Some v else None | _ -> None }) exprs
+  | _ -> []
+  }
+}
+
+// One solution: the free variables given their values in `env` (0 if not
+// in it); a `Unique` solution as is. `NoSolution`: `Not_found`.
+fn pick env sol {
+  match sol {
+  | Unique vals -> vals
+  | NoSolution -> raise Not_found
+  | Infinite exprs -> {
+      let full = List.map (^v -> (v, Option.value ~default=0. (List.assoc_opt v env))) (free_variables sol);
+      List.map (^(v, e) -> (v, eval full e)) exprs
+    }
+  }
+}

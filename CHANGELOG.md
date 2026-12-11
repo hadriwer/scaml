@@ -53,6 +53,14 @@ syntax and the standard library may still change between minor versions.
 
 ### Standard library
 
+- `stdlib/linear.scaml` (`#use "stdlib/linear.scaml"`): linear
+  expressions and equations, written as in maths with `var "x"`, `+`, `-`,
+  `*` and `/` by a number, `=:` for an equation (`2 * x + y =: 4`). An
+  inductive type (`linexpr`) with its normal form, printed as `3 * x + y -
+  3`; `eval`, `variables`, `coeff`, `satisfies`; and `solve` (Gauss-Jordan,
+  partial pivoting): `Unique [ ("x", 1.); ("y", 2.) ]`, `NoSolution`, or
+  `Infinite [ ("x", -y + 1); ("y", y) ]`, every variable as an expression
+  of the free ones, `pick [("y", 3.)]` giving one of its solutions.
 - `stdlib/qs.scaml` (`#use "stdlib/qs.scaml"`): queues (`Queue.t`) and
   stacks (`Stack.t`), `make_queue ()`, `make_stack ()`, `init_queue n f`,
   `init_stack n f`. `x :< q` pushes at the back of a queue, `x :> s` on a

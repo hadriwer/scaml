@@ -1,0 +1,34 @@
+// stdlib/linear.scaml: expressions, equations, normal form, printing, solve.
+#use "stdlib/linear.scaml"
+
+fn main () {
+  let x = var "x";
+  let y = var "y";
+  let z = var "z";
+  let e = 2 * x + y - 3 + x;
+  println e;
+  println (2 * x + y =: 4);
+  println (solve [ 2 * x + y =: 4 ; x - y =: -1 ]);
+  println (solve [ 0.5 * x + 1 =: 2 ; x + y + z =: 6 ; y - z =: 1 ]);
+  println (solve [ x + y =: 1 ; 2 * x + 2 * y =: 3 ]);
+  println (solve [ x + y =: 1 ]);
+  println (eval [("x", 1.); ("y", 2.)] e);
+  println (variables e, coeff "x" e);
+  println (x / 2 - y * 0.5);
+
+  println (0 - x + 2.5);
+  println (x - x);
+  println (3 - 2 * y =: x);
+  println (solve [ 3 - 2 * y =: x ; y =: 1 ]);
+  println (satisfies [("x", 1.); ("y", 1.)] (3 - 2 * y =: x));
+  println (try x * y with { | Failure m -> { println m; x } });
+  let s = solve [ x + y =: 1 ];
+  println s;
+  println (free_variables s);
+  println (pick [] s);
+  println (pick [("y", 3.)] s);
+  let s2 = solve [ x + y + z =: 6 ; x - z =: 2 ];
+  println s2;
+  for (0..3) (^t -> println (pick [("z", to_float t)] s2));
+  println (List.for_all (satisfies (pick [("z", 7.)] s2)) [ x + y + z =: 6 ; x - z =: 2 ]);
+}
