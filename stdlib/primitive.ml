@@ -106,3 +106,36 @@ let scaml_gt = (>)
 let scaml_geq = (>=)
 let scaml_eq = (=)
 let scaml_neq = (<>)
+
+(* The same, on a known type: OCaml compiles them to one instruction (or a
+   direct call), not to its polymorphic comparison. *)
+let scaml_lt_int (a : int) (b : int) = a < b
+let scaml_leq_int (a : int) (b : int) = a <= b
+let scaml_gt_int (a : int) (b : int) = a > b
+let scaml_geq_int (a : int) (b : int) = a >= b
+let scaml_eq_int (a : int) (b : int) = a = b
+let scaml_neq_int (a : int) (b : int) = a <> b
+let scaml_lt_float (a : float) (b : float) = a < b
+let scaml_leq_float (a : float) (b : float) = a <= b
+let scaml_gt_float (a : float) (b : float) = a > b
+let scaml_geq_float (a : float) (b : float) = a >= b
+let scaml_eq_float (a : float) (b : float) = a = b
+let scaml_neq_float (a : float) (b : float) = a <> b
+let scaml_lt_char (a : char) (b : char) = a < b
+let scaml_leq_char (a : char) (b : char) = a <= b
+let scaml_gt_char (a : char) (b : char) = a > b
+let scaml_geq_char (a : char) (b : char) = a >= b
+let scaml_eq_char (a : char) (b : char) = a = b
+let scaml_neq_char (a : char) (b : char) = a <> b
+let scaml_lt_string (a : string) (b : string) = a < b
+let scaml_leq_string (a : string) (b : string) = a <= b
+let scaml_gt_string (a : string) (b : string) = a > b
+let scaml_geq_string (a : string) (b : string) = a >= b
+let scaml_eq_string (a : string) (b : string) = a = b
+let scaml_neq_string (a : string) (b : string) = a <> b
+let scaml_lt_bool (a : bool) (b : bool) = a < b
+let scaml_leq_bool (a : bool) (b : bool) = a <= b
+let scaml_gt_bool (a : bool) (b : bool) = a > b
+let scaml_geq_bool (a : bool) (b : bool) = a >= b
+let scaml_eq_bool (a : bool) (b : bool) = a = b
+let scaml_neq_bool (a : bool) (b : bool) = a <> b

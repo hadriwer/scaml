@@ -7,6 +7,11 @@ syntax and the standard library may still change between minor versions.
 
 ### Language
 
+- Default methods in a trait: a method given a body there (`fn println x {
+  print x; scaml_print_newline () }`, after its `fn println of a -> unit`)
+  is put in each impl that doesn't define its own, and overridden by one
+  that does. `showable`'s `println` is one: an impl now only needs
+  `print`. Operators too (`op != a b { not (a == b) }`).
 - A default `showable` for a type declared without one, written by the
   compiler (as Rust's `#[derive(Debug)]`): `println (Node (Leaf, "a",
   Leaf))` prints `Node (Leaf, "a", Leaf)`, a record `{ x = 1; y = 2 }`,
@@ -53,11 +58,15 @@ syntax and the standard library may still change between minor versions.
 
 ### Standard library
 
+- `fold_right` on a `Queue` or a `Stack` builds one list instead of two
+  (no more `List.rev`): twice as fast (0.55 s → 0.25 s over 10⁷ elements).
 - `stdlib/linear.scaml` (`#use "stdlib/linear.scaml"`): linear
   expressions and equations, written as in maths with `var "x"`, `+`, `-`,
-  `*` and `/` by a number, `=:` for an equation (`2 * x + y =: 4`). An
-  inductive type (`linexpr`) with its normal form, printed as `3 * x + y -
-  3`; `eval`, `variables`, `coeff`, `satisfies`; and `solve` (Gauss-Jordan,
+  `*` and `/` by a number, and the comparisons for relations (an impl of
+  `comparable`): `2 * x + y == 4`, `x + 1 > 0`, `x - 10 < 2`, `<=`, `>=`,
+  `!=`, a `relation` printed as written. An inductive type (`linexpr`)
+  with its normal form, printed as `3 * x + y - 3`; `eval`, `variables`,
+  `coeff`, `satisfies` (for any relation); and `solve` (equations only, Gauss-Jordan,
   partial pivoting): `Unique [ ("x", 1.); ("y", 2.) ]`, `NoSolution`, or
   `Infinite [ ("x", -y + 1); ("y", y) ]`, every variable as an expression
   of the free ones, `pick [("y", 3.)]` giving one of its solutions.
@@ -123,12 +132,14 @@ syntax and the standard library may still change between minor versions.
 
 - `-o <file>` names the executable (`scamlc hello.scaml -o hello`), instead
   of `<source>.exe`.
-- Comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`) on `int`, `float`,
-  `char`, `bool` and `string` compile to OCaml's native ones instead of
-  its polymorphic comparison, an external call: up to twice as fast on
-  code that compares a lot (a sum over a range: 4.3 s → 2.6 s for 10⁸
-  elements). Same results; other types (tuples, lists...) are compared as
-  before.
+- Comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`) are the trait
+  `comparable`: native on `int`, `float`, `char`, `string` and `bool`
+  (one instruction, not OCaml's polymorphic comparison, an external call),
+  the polymorphic one on any other type (`impl comparable of _, _`: tuples,
+  lists...). A generic function is copied per type like for `+`, so it
+  compares natively too (a `max` over 5·10⁷ ints: 0.53 s → 0.23 s); a sum
+  over a range, 4.3 s → 2.6 s for 10⁸ elements. An impl of the program's
+  own can give them another result: `x + y == 4` building an equation.
 - Ranges are walked by OCaml `for` loops on ints (`iter`, `iteri`,
   `fold_left`, `fold_right`, `forall`, `exists`, slicing an array or a
   string), their bounds computed once: a sum over 10⁸ elements takes
@@ -147,6 +158,9 @@ syntax and the standard library may still change between minor versions.
 
 ### Fixed
 
+- In an impl on a type with named parameters (`impl iterable of (k, v)
+  Hashtbl.t`), a method calling another of its own methods (`fn iter f x {
+  iteri (^_ e -> f e) x }`) made the impl unusable ("No impl of `iter`").
 - A container of functions (`(int -> int) list`, `(.. -> ..) array`) had
   no impl of anything: a function type couldn't be read for the dispatch.
   `fold_left`, `iter`, `len`... now work on it, and its callback knows its

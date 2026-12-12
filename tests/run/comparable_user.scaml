@@ -1,0 +1,19 @@
+// An impl of `comparable` of the program's own: `==`, `<=` building
+// relations; the base types still compared natively, others polymorphically.
+type rel { | Eq of int, int | Le of int, int | Lt of int, int }
+type v { | V of int }
+
+impl comparable of v, int {
+  op < a b { match a { | V x -> Lt (x, b) } }
+  op <= a b { match a { | V x -> Le (x, b) } }
+  op > a b { match a { | V x -> Lt (b, x) } }
+  op >= a b { match a { | V x -> Le (b, x) } }
+  op == a b { match a { | V x -> Eq (x, b) } }
+  op != a b { failwith "no !=" }
+}
+
+fn main () {
+  println (V 1 == 4);
+  println (V 2 <= 3, V 5 > 1);
+  println (1 < 2, "a" == "b", (1, 2) <= (1, 2));
+}

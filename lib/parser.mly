@@ -19,6 +19,40 @@ let trait_def = Hashtbl.create 97
    against (see the IMPL rule). *)
 let trait_vals : (string, Parsetree.signature_item list) Hashtbl.t = Hashtbl.create 97
 
+(* A trait's default methods (`fn println x { print x; .. }` in its body),
+   by method name: put in each of its impls that doesn't define its own
+   (see [with_defaults]). *)
+let trait_defaults : (string, (string * Parsetree.structure_item) list) Hashtbl.t = Hashtbl.create 97
+
+let default_copies = ref 0
+
+(* [methods] with the trait's defaults it lacks, appended (after the impl's
+   own methods, which they may call). Each copy gets locations of its own,
+   the same line and column but out of the file's range: a call in it is
+   dispatched by its location, differently in each impl. *)
+let with_defaults trait_name (methods : Parsetree.structure_item list) =
+  let defined =
+    List.filter_map
+      (fun (item : Parsetree.structure_item) ->
+        match item.pstr_desc with
+        | Pstr_value (_, [ { pvb_pat = { ppat_desc = Ppat_var { txt; _ }; _ }; _ } ]) -> Some txt
+        | _ -> None)
+      methods
+  in
+  let missing =
+    List.filter (fun (n, _) -> not (List.mem n defined)) (Option.value (Hashtbl.find_opt trait_defaults trait_name) ~default:[])
+  in
+  methods
+  @ List.map
+      (fun (_, item) ->
+        incr default_copies;
+        let shift = !default_copies * 100_000_000 in
+        let pos (p : Lexing.position) = { p with pos_cnum = p.pos_cnum - shift; pos_bol = p.pos_bol - shift } in
+        let location _ (l : Location.t) = { l with loc_start = pos l.loc_start; loc_end = pos l.loc_end } in
+        let m = { Ast_mapper.default_mapper with location } in
+        m.structure_item m item)
+      missing
+
 (* Per trait declaring a type constructor (`type t of 1`): that
    constructor's name and arity. Such a trait's self type is the
    constructor itself, and its other names (e.g. `a`, `b`) are plain type
@@ -899,6 +933,17 @@ impl_entry:
   | TYPE; n = IDENT; EQ; t = type_declaration
       { `Assoc (Location.mkloc n (mkloc $startpos(n) $endpos(n)), t) }
 
+trait_entry:
+  | si = atom_body_trait_def { `Sig si }
+  (* A default, for a method declared in the trait: `fn println x { .. }`. *)
+  | FN; n = IDENT; params = fn_params; LBRACE; body = block; RBRACE
+      { `Default (n, mkimplmethod (mkloc $startpos $endpos) n params body) }
+  | OP; n = op_name; params = fn_params; LBRACE; body = block; RBRACE
+      { let loc = mkloc $startpos $endpos in
+        match Hashtbl.find_all operator_tbl n with
+        | f_name :: _ -> `Default (f_name, mkimplmethod loc f_name params body)
+        | [] -> raise (Location.Error (Location.error ~loc (Printf.sprintf "operator `%s`: declare it first (`op %s of ..`)" n n))) }
+
 atom_body_trait_def:
   | OP; n = op_name; OF; t = type_declaration
       {
@@ -1042,9 +1087,21 @@ item:
     { 
       load_used_file (mkloc $startpos $endpos) path 
     }
-  | TRAIT; name = IDENT; LBRACE; sigs = list(atom_body_trait_def); RBRACE
+  | TRAIT; name = IDENT; LBRACE; entries = list(trait_entry); RBRACE
     { 
       let loc = mkloc $startpos $endpos in
+      let sigs = List.filter_map (function `Sig si -> Some si | `Default _ -> None) entries in
+      let defaults = List.filter_map (function `Default d -> Some d | `Sig _ -> None) entries in
+      let declared =
+        List.filter_map (fun (si : signature_item) -> match si.psig_desc with Psig_value vd -> Some vd.pval_name.txt | _ -> None) sigs
+      in
+      List.iter
+        (fun (n, (item : structure_item)) ->
+          if not (List.mem n declared) then
+            raise (Location.Error (Location.error ~loc:item.pstr_loc
+              (Printf.sprintf "a default for `%s`, which trait `%s` doesn't declare (`fn %s of ..`)" (Op_names.prettify n) name (Op_names.prettify n)))))
+        defaults;
+      Hashtbl.replace trait_defaults name defaults;
       let all_decls =
         List.concat_map
           (fun (si : signature_item) -> match si.psig_desc with Psig_type (_, decls) -> decls | _ -> [])
@@ -1106,7 +1163,7 @@ item:
           "an overloaded impl (`impl arithm of array, int`) takes one type per argument, not a nested type")) }
   | IMPL; trait_name = IDENT; OF; ty = impl_type; COMMA; tys = separated_nonempty_list(COMMA, impl_type);
     LBRACE; methods = list(impl_item); RBRACE
-      { mkoverloadimpl (mkloc $startpos $endpos) trait_name (ty :: tys) methods }
+      { mkoverloadimpl (mkloc $startpos $endpos) trait_name (ty :: tys) (with_defaults trait_name methods) }
   | IMPL; trait_name = IDENT; OF; head = impl_head; LBRACE; entries = list(impl_entry); RBRACE
       { let loc = mkloc $startpos $endpos in
         let leaves = Impl_pattern.vars head in
@@ -1131,7 +1188,7 @@ item:
           | None -> String.capitalize_ascii (trait_name ^ "__" ^ ty)
           | Some _ -> Impl_pattern.module_name trait_name ty
         in
-        let methods = List.filter_map (function `Method m -> Some m | `Assoc _ -> None) entries in
+        let methods = with_defaults trait_name (List.filter_map (function `Method m -> Some m | `Assoc _ -> None) entries) in
         let assoc = List.filter_map (function `Assoc (n, t) -> Some (n, t) | `Method _ -> None) entries in
         let assoc_error ((n : string Location.loc), _) msg = raise (Location.Error (Location.error ~loc:n.loc msg)) in
         match Hashtbl.find_opt trait_ctor trait_name with

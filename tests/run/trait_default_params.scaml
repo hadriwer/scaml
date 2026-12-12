@@ -1,0 +1,17 @@
+// A default calling another method of an impl whose type has named
+// parameters ((k, v) Hashtbl.t): the impl's own method, not a pending call.
+trait it2 {
+ type a b
+ fn it of (a -> unit) -> b -> unit
+ fn iti of (int -> a -> unit) -> b -> unit
+ fn it f x { iti (^_ e -> f e) x }
+}
+impl it2 of (k, v) Hashtbl.t {
+ type a = (k, v)
+ fn iti f hm { ignore (Hashtbl.fold (^k v i -> { f i (k, v); i + 1 }) hm 0) }
+}
+fn main () {
+  let h = Hashtbl.create 4;
+  Hashtbl.replace h "a" 1;
+  it (^(k, v) -> println (k, v)) h;
+}

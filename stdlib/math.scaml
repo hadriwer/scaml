@@ -132,7 +132,7 @@ fn miller_rabin ?(k=25) n {
   fn aux i {
     if i >= k then true
     else {
-      let temoin = Random.int_in_range ~min:2 ~max:(n - 2);
+      let temoin = Random.int_in_range ~min=2 ~max=(n - 2);
       if temoin_miller n temoin 
       then 
         false

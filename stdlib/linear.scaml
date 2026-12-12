@@ -16,7 +16,7 @@
 //
 //   let x = var "x";
 //   let y = var "y";
-//   solve [ 2 * x + y =: 4 ; x - y =: -1 ]    // Unique [ ("x", 1.); ("y", 2.) ]
+//   solve [ 2 * x + y == 4 ; x - y == -1 ]    // Unique [ ("x", 1.); ("y", 2.) ]
 
 // An expression as written: built by the operators below, never by hand.
 type linexpr {
@@ -27,8 +27,16 @@ type linexpr {
   | Scale of float, linexpr
 }
 
-// `lhs =: rhs`
-type equation { lhs of linexpr; rhs of linexpr }
+// `lhs == rhs`, `lhs < rhs`...: an equation or an inequation, its two
+// sides as written
+type relation {
+  | Eq of linexpr, linexpr
+  | Ne of linexpr, linexpr
+  | Lt of linexpr, linexpr
+  | Le of linexpr, linexpr
+  | Gt of linexpr, linexpr
+  | Ge of linexpr, linexpr
+}
 
 fn var name { Var name }
 
@@ -152,8 +160,53 @@ impl arithm of float, linexpr {
   op % a b { failwith "linear: no % on expressions" }
 }
 
-// An equation, between expressions or numbers: `2 * x + y =: 4`.
-op =: a b { { lhs = lin a; rhs = lin b } }
+// Relations, between expressions or numbers: `2 * x + y == 4`, `x + 1 > 0`.
+// On two numbers, the usual comparisons (a `bool`).
+
+impl comparable of linexpr, linexpr {
+  op == a b { Eq (lin a, lin b) }
+  op != a b { Ne (lin a, lin b) }
+  op < a b { Lt (lin a, lin b) }
+  op <= a b { Le (lin a, lin b) }
+  op > a b { Gt (lin a, lin b) }
+  op >= a b { Ge (lin a, lin b) }
+}
+
+impl comparable of linexpr, int {
+  op == a b { Eq (lin a, lin b) }
+  op != a b { Ne (lin a, lin b) }
+  op < a b { Lt (lin a, lin b) }
+  op <= a b { Le (lin a, lin b) }
+  op > a b { Gt (lin a, lin b) }
+  op >= a b { Ge (lin a, lin b) }
+}
+
+impl comparable of linexpr, float {
+  op == a b { Eq (lin a, lin b) }
+  op != a b { Ne (lin a, lin b) }
+  op < a b { Lt (lin a, lin b) }
+  op <= a b { Le (lin a, lin b) }
+  op > a b { Gt (lin a, lin b) }
+  op >= a b { Ge (lin a, lin b) }
+}
+
+impl comparable of int, linexpr {
+  op == a b { Eq (lin a, lin b) }
+  op != a b { Ne (lin a, lin b) }
+  op < a b { Lt (lin a, lin b) }
+  op <= a b { Le (lin a, lin b) }
+  op > a b { Gt (lin a, lin b) }
+  op >= a b { Ge (lin a, lin b) }
+}
+
+impl comparable of float, linexpr {
+  op == a b { Eq (lin a, lin b) }
+  op != a b { Ne (lin a, lin b) }
+  op < a b { Lt (lin a, lin b) }
+  op <= a b { Le (lin a, lin b) }
+  op > a b { Gt (lin a, lin b) }
+  op >= a b { Ge (lin a, lin b) }
+}
 
 // ---------------------------------------------------------------------------
 // Printing: the normal form, `2 * x + y - 3`.
@@ -177,12 +230,25 @@ fn print_linear e {
 
 impl showable of linexpr {
   fn print e { print_linear e }
-  fn println e { print_linear e; println "" }
 }
 
-impl showable of equation {
-  fn print q { print_linear q.lhs; print " = "; print_linear q.rhs }
-  fn println q { print q; println "" }
+// its two sides and its symbol
+fn relation_parts r {
+  match r {
+  | Eq (a, b) -> (a, "=", b)
+  | Ne (a, b) -> (a, "!=", b)
+  | Lt (a, b) -> (a, "<", b)
+  | Le (a, b) -> (a, "<=", b)
+  | Gt (a, b) -> (a, ">", b)
+  | Ge (a, b) -> (a, ">=", b)
+  }
+}
+
+impl showable of relation {
+  fn print r {
+    let (a, sym, b) = relation_parts r;
+    print_linear a; print " "; print sym; print " "; print_linear b
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -197,13 +263,28 @@ type solution {
   | Infinite of (string, linexpr) list
 }
 
-// `true` if `e` holds for these values (up to rounding).
-fn satisfies env q { Float.abs (eval env q.lhs - eval env q.rhs) < 1e-9 }
+// `true` if `r` holds for these values (two sides within 1e-9 are equal).
+fn satisfies env r {
+  let eps = 1e-9;
+  let (a, sym, b) = relation_parts r;
+  let d = eval env a - eval env b;
+  match sym {
+  | "=" -> Float.abs d <= eps
+  | "!=" -> Float.abs d > eps
+  | "<" -> d < 0. - eps
+  | "<=" -> d <= eps
+  | ">" -> d > eps
+  | _ -> d >= 0. - eps
+  }
+}
 
 fn solve eqs {
   let eps = 1e-9;
   // every equation as `terms = k`: lhs - rhs, its constant moved right
-  let forms = List.map (^q -> normal_form (Sub (q.lhs, q.rhs))) eqs;
+  let forms = List.map (^r -> match r {
+    | Eq (a, b) -> normal_form (Sub (a, b))
+    | _ -> failwith "linear: solve takes equations (`==`) only"
+  }) eqs;
   let vars = List.sort_uniq compare (List.concat_map (^(t, _) -> List.map fst t) forms);
   let n = len vars;
   let rows = Array.of_list (List.map (^(t, c) -> {

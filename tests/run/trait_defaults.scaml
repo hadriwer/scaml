@@ -1,0 +1,25 @@
+// A trait's default methods: used by an impl without its own, overridden by
+// one with; an operator's too, calling the impl's other methods.
+trait greet {
+  type a
+  fn name of a -> string
+  fn hello of a -> unit
+  fn hello x { println ("Hello, " + name x + "!") }
+  op <=> of a -> a -> bool
+  op <=> a b { name a == name b }
+}
+
+type dog { | Dog }
+type cat { | Cat of string }
+
+impl greet of dog { fn name _ { "dog" } }
+impl greet of cat {
+  fn name c { match c { | Cat n -> n } }
+  fn hello c { println ("Meow, " + name c) }
+}
+
+fn main () {
+  hello Dog;
+  hello (Cat "Tom");
+  println (Dog <=> Dog, Cat "a" <=> Cat "b");
+}

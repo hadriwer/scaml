@@ -36,6 +36,8 @@ trait showable {
     type a
     fn print of a -> unit
     fn println of a -> unit
+    // by default: `print`, then a newline
+    fn println x { print x; scaml_print_newline () }
 }
 ```
 
@@ -54,7 +56,59 @@ Each type then gets its own implementation:
 ```rust
 impl showable of int {
     fn print i { scaml_print_int i }
-    fn println i { print i; scaml_print_newline () }
+}
+```
+
+A method the trait gives a body to (`println` above) is a **default**: an
+impl that doesn't define it gets that one, calling the impl's own `print`;
+an impl that does (`fn println x { .. }`) overrides it. An operator can
+have one too, `op != a b { not (a == b) }`, after its `op != of ..`.
+
+```rust
+trait greet {
+    type a
+    fn name of a -> string
+    fn hello of a -> unit
+    fn hello x { println ("Hello, " + name x + "!") }
+}
+
+type dog { | Dog }
+type cat { | Cat of string }
+
+impl greet of dog { fn name _ { "dog" } }
+impl greet of cat {
+    fn name c { match c { | Cat n -> n } }
+    fn hello c { println ("Meow, " + name c) }
+}
+
+fn main () {
+    hello Dog;          // Hello, dog!
+    hello (Cat "Tom");  // Meow, Tom
+}
+```
+
+Comparisons are a trait too, `comparable` (`op < of a -> b -> c`, `==`,
+`<=`...): native on `int`, `float`, `char`, `string` and `bool`, OCaml's
+polymorphic comparison on any other type (`impl comparable of _, _`, the
+least specific). A type of yours can give them its own meaning, even
+another result than a `bool`:
+
+```rust
+type rel { | Eq of int, int | Le of int, int }
+type v { | V of int }
+
+impl comparable of v, int {
+    op == a b { match a { | V x -> Eq (x, b) } }
+    op <= a b { match a { | V x -> Le (x, b) } }
+    op < a b { failwith "no <" }
+    op > a b { failwith "no >" }
+    op >= a b { failwith "no >=" }
+    op != a b { failwith "no !=" }
+}
+
+fn main () {
+    println (V 1 == 2);       // Eq (1, 2)
+    println (1 < 2);          // true
 }
 ```
 
