@@ -162,3 +162,109 @@ impl mappable of Stack.t {
   fn mapi f s { stack_of_list (List.rev (List.mapi f (List.rev (stack_to_list s)))) }
   fn map2 f s1 s2 { stack_of_list (List.map2 f (stack_to_list s1) (stack_to_list s2)) }
 }
+
+// ---------------------------------------------------------------------------
+// Priority queue: a binary heap ordered by a compare function (negative: the
+// first comes out before the second, 0: either, positive: after), like
+// `compare`. `make_pqueue compare` gives the smallest first,
+// `make_pqueue (^a b -> compare b a)` the largest.
+
+type a pqueue {
+  cmp of a -> a -> int;
+  heap of a array ref;
+  size of int ref
+}
+
+fn make_pqueue cmp { { cmp = cmp; heap = ref [||]; size = ref 0 } }
+
+// moves the element at `i` up while it comes out before its parent
+fn pqueue_sift_up pq i {
+  let h = *pq.heap;
+  if i > 0 then {
+    let p = (i - 1) / 2;
+    if pq.cmp h[i] h[p] < 0 then {
+      let tmp = h[i];
+      h[i] = h[p];
+      h[p] = tmp;
+      pqueue_sift_up pq p
+    }
+  }
+}
+
+// moves the element at `i` down while a child comes out before it
+fn pqueue_sift_down pq i {
+  let h = *pq.heap;
+  let n = *pq.size;
+  let l = 2 * i + 1;
+  let r = l + 1;
+  let first = if l < n && pq.cmp h[l] h[i] < 0 then l else i;
+  let first = if r < n && pq.cmp h[r] h[first] < 0 then r else first;
+  if first != i then {
+    let tmp = h[i];
+    h[i] = h[first];
+    h[first] = tmp;
+    pqueue_sift_down pq first
+  }
+}
+
+fn pqueue_push x pq {
+  let n = *pq.size;
+  // full: twice the room (filled with `x`, overwritten later)
+  if n == len (*pq.heap) then {
+    let bigger = Array.make (max 1 (2 * n)) x;
+    Array.blit (*pq.heap) 0 bigger 0 n;
+    pq.heap := bigger
+  };
+  (*pq.heap)[n] = x;
+  pq.size := n + 1;
+  pqueue_sift_up pq n
+}
+
+fn pqueue_top pq {
+  if *pq.size == 0 then raise Not_found else (*pq.heap)[0]
+}
+
+fn pqueue_pop pq {
+  let x = pqueue_top pq;
+  let n = *pq.size - 1;
+  let h = *pq.heap;
+  h[0] = h[n];
+  pq.size := n;
+  pqueue_sift_down pq 0;
+  x
+}
+
+fn pqueue_of_list cmp l {
+  let pq = make_pqueue cmp;
+  List.iter (^x -> pqueue_push x pq) l;
+  pq
+}
+
+// the elements in the order they come out (the queue unchanged)
+fn pqueue_to_list pq {
+  List.sort pq.cmp (Array.to_list (Array.sub (*pq.heap) 0 (*pq.size)))
+}
+
+impl pushable_back of pqueue { op :< x pq { pqueue_push x pq } }
+
+impl qsable of pqueue {
+  fn pop pq { pqueue_pop pq }
+  fn top pq { pqueue_top pq }
+  fn is_empty pq { *pq.size == 0 }
+}
+
+impl sizable of pqueue {
+  fn len pq { *pq.size }
+}
+
+// display, in the order they come out
+impl showable of e pqueue {
+  fn print pq {
+    print "PQueue [ ";
+    iteri (^i x -> {
+      if i > 0 then print "; " else ();
+      print x
+    }) (pqueue_to_list pq);
+    print " ]"
+  }
+}

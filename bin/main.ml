@@ -979,6 +979,13 @@ type dispatch_target =
      callback learns its element type from the container, and the next round
      the container's elements, from the callback. *)
   | Refine of string
+  (* The container known, its elements a type variable for good (the `'a`
+     of a generic function called from an impl polymorphic in it, like `len h`
+     on an `'a array` under `op :<`), on an impl that needs only types
+     from its functor parameter: applied to locally abstract types, `fun
+     (type p0) -> let module M = Sizable__array (struct type __elem0__ = p0
+     end) in M.len`, polymorphic like the call. Last-resort pass only. *)
+  | Parametric of string
   (* A call that can never run, on a value of the empty type (see
      [absurd_free_type_vars]), to that many arguments: `fun _ _ -> assert
      false` (taking them, rather than a bare `assert false`, so OCaml doesn't
@@ -1001,6 +1008,41 @@ type self_kind = Unknown | Function | Other
    value"; [report_type_error] reads this to say which impl is missing. *)
 let trait_calls : (string * int * int, string * string * string * self_kind) Hashtbl.t = Hashtbl.create 16
 
+(* The compiler's own type variables (`'x___elem0____scaml_r1`, from
+   [Refine]) as a reader's: `'a`, `'b`... in order of appearance. *)
+let readable_type_vars s =
+  let n = String.length s in
+  let is_ident c = c = '_' || c = '\'' || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') in
+  let marker = "__scaml_r" in
+  let contains v =
+    let m = String.length marker and l = String.length v in
+    let rec at k = k + m <= l && (String.sub v k m = marker || at (k + 1)) in
+    at 0
+  in
+  let seen = ref [] in
+  let b = Buffer.create n in
+  let rec go i =
+    if i >= n then ()
+    else if s.[i] = '\'' then begin
+      let j = ref (i + 1) in
+      while !j < n && is_ident s.[!j] do incr j done;
+      let v = String.sub s i (!j - i) in
+      if contains v then begin
+        let k =
+          match List.assoc_opt v !seen with
+          | Some k -> k
+          | None -> let k = List.length !seen in seen := (v, k) :: !seen; k
+        in
+        Buffer.add_string b (if k < 26 then Printf.sprintf "'%c" (Char.chr (Char.code 'a' + k)) else Printf.sprintf "'t%d" k)
+      end
+      else Buffer.add_string b v;
+      go !j
+    end
+    else (Buffer.add_char b s.[i]; go (i + 1))
+  in
+  go 0;
+  Buffer.contents b
+
 let record_trait_call loc name trait_name env ty =
   (* Expanded, so an impl's own alias (`Showable__string.a`) reads as the
      type it stands for (`string`). *)
@@ -1011,7 +1053,7 @@ let record_trait_call loc name trait_name env ty =
     | Tarrow _ -> Function
     | _ -> Other
   in
-  Hashtbl.replace trait_calls (loc_key loc) (name, trait_name, Format.asprintf "%a" Printtyp.type_expr ty, kind)
+  Hashtbl.replace trait_calls (loc_key loc) (name, trait_name, readable_type_vars (Format.asprintf "%a" Printtyp.type_expr ty), kind)
 
 (* Per typed item of the last round's probe: the requirement count it was
    walked with, and what walking it added (dispatches, requirements,
@@ -1743,6 +1785,21 @@ let harvest_dispatch ?(cache = false)
                 (* the container known, not its elements: see [Refine] *)
                 (match Option.bind self_pos (List.nth_opt dispatch_args) with
                  | Some (a : Typedtree.expression)
+                   when !default_free_type_vars && !current_impl_module = None ->
+                   (match Types.get_desc (Ctype.expand_head a.exp_env a.exp_type) with
+                    | Tconstr (path, _ :: _, _) ->
+                      (match known_type_name path with
+                       | Some n ->
+                         let mod_name = impl_module_name trait_name n in
+                         if Hashtbl.mem impl_functor_params mod_name
+                            && (match Hashtbl.find_opt dict_requirements mod_name with None | Some [] -> true | Some _ -> false)
+                            && impl_exists head.exp_env mod_name
+                         then record_entry (loc_key head.exp_loc) (Parametric mod_name)
+                       | None -> ())
+                    | _ -> ())
+                 | _ -> ());
+                (match Option.bind self_pos (List.nth_opt dispatch_args) with
+                 | Some (a : Typedtree.expression)
                    when !current_impl_module = None
                         && not (List.exists (function (Typedtree.Texp_constraint _, _, _) -> true | _ -> false) head.exp_extra) ->
                    (match Types.get_desc (Ctype.expand_head a.exp_env a.exp_type) with
@@ -2133,6 +2190,29 @@ let rewrite_dispatch ?only (table : (string * int * int, dispatch_target) Hashtb
          (match refined_type mod_name name with
           | Some ty -> Ast_helper.Exp.constraint_ ~loc:{ e.pexp_loc with loc_ghost = true } e ty
           | None -> e)
+       | Some (Parametric mod_name) ->
+         let loc = e.pexp_loc in
+         let fields = Hashtbl.find impl_functor_params mod_name in
+         let tnames = List.mapi (fun i _ -> Printf.sprintf "scaml_p%d" i) fields in
+         let arg =
+           Ast_helper.Mod.structure ~loc
+             (List.map2
+                (fun f t ->
+                  Ast_helper.Str.type_ ~loc Asttypes.Recursive
+                    [ Ast_helper.Type.mk ~loc
+                        ~manifest:(Ast_helper.Typ.constr ~loc (Location.mkloc (Longident.Lident t) loc) [])
+                        (Location.mkloc f loc) ])
+                fields tnames)
+         in
+         let fresh = fresh_dispatch_module_name () in
+         let body =
+           Ast_helper.Exp.struct_item ~loc
+             (Ast_helper.Str.module_ ~loc
+                (Ast_helper.Mb.mk ~loc (Location.mkloc (Some fresh) loc)
+                   (Ast_helper.Mod.apply ~loc (Ast_helper.Mod.ident ~loc (Location.mkloc (Longident.Lident mod_name) loc)) arg)))
+             (Ast_helper.Exp.ident ~loc (Location.mkloc (Option.get (Longident.unflatten [ fresh; name ])) loc))
+         in
+         List.fold_right (fun t b -> Ast_helper.Exp.newtype ~loc (Location.mkloc t loc) b) tnames body
        | Some (Absurd n) ->
          let loc = e.pexp_loc in
          let body = Ast_helper.Exp.assert_ ~loc (Ast_helper.Exp.construct ~loc (Location.mkloc (Longident.Lident "false") loc) None) in

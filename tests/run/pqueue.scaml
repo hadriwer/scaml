@@ -1,0 +1,34 @@
+// stdlib/qs.scaml: priority queue, ordered by a compare function.
+#use "stdlib/qs.scaml"
+fn main () {
+  let pq = make_pqueue compare;
+  List.iter (^x -> x :< pq) [ 5; 1; 4; 1; 9; 2; 6 ];
+  println pq;
+  println (len pq, top pq);
+  let a = pop pq;
+  let b = pop pq;
+  let c = pop pq;
+  println (a, b, c);
+  println pq;
+  // the largest first
+  let mx = pqueue_of_list (^a b -> compare b a) [ 3; 8; 1; 7 ];
+  println mx;
+  // by a field: (priority, name)
+  let tasks = make_pqueue (^(p1, _) (p2, _) -> compare p1 p2);
+  (2, "write") :< tasks;
+  (1, "read") :< tasks;
+  (3, "ship") :< tasks;
+  fn drain () { if not (is_empty tasks) then { println (pop tasks); drain () } }
+  drain ();
+  println (try top tasks with { | Not_found -> (0, "empty") });
+  // random check against sort
+  Random.init 3;
+  let ok = ref true;
+  for (0..200) (^_ -> {
+    let l = List.init (Random.int 50) (^_ -> Random.int 100);
+    let q = pqueue_of_list compare l;
+    let out = List.init (len q) (^_ -> pop q);
+    if out != List.sort compare l then ok := false
+  });
+  println (*ok);
+}

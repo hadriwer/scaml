@@ -38,4 +38,12 @@ fn main () {
   println (map (satisfies [("x", 12.); ("y", 2.)]) rs);
   println (1 < 2, 2.5 >= 3., "a" == "a", [1] != [2]);
   println (try solve [ x > 0 ] with { | Failure m -> { println m; NoSolution } });
+  // solved for some variables only: values, or in terms of the free ones
+  println (solve_for ["x"] [ x + y == 1 ]);
+  println (solve_for ["x"] [ x + y == 1 ; y == 2 ]);
+  println (solve_for ["x"] [ 2 * x - y - z == 0 ; y == 3 ; z == 7 ]);
+  println (solve_for ["x"; "y"] [ x + y + z == 6 ; x - y == 2 * z ]);
+  println (solve_for ["x"] [ x + y == 1 ; x == 2 ; z == 0 ]);
+  println (solve_for ["x"] [ x == 1 ; x == 2 ]);
+  println (solve_for ["x"; "y"] [ x + y == z ]);
 }

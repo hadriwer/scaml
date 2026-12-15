@@ -1,0 +1,20 @@
+// A trait call on a container whose elements stay a type variable: `len`,
+// `fold_left`, `iter` in a generic function called from an impl
+// polymorphic in them (`op :<`).
+type a pq { heap of a array ref; items of a list ref; size of int ref }
+fn push x pq {
+  if *pq.size == len (*pq.heap) then pq.heap := Array.make 4 x;
+  (*pq.heap)[*pq.size] = x;
+  pq.items := x :: *pq.items;
+  pq.size := *pq.size + len (*pq.items) - len (*pq.items) + 1;
+  let c = fold_left (^acc _ -> acc + 1) 0 (*pq.items);
+  iter (^_ -> ()) (*pq.heap);
+  ignore c
+}
+impl pushable_back of pq { op :< x p { push x p } }
+fn main () {
+  let p = { heap = ref [||]; items = ref []; size = ref 0 };
+  3 :< p;
+  "a" :< { heap = ref [||]; items = ref []; size = ref 0 };
+  println (*p.size, *p.items);
+}

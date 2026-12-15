@@ -58,6 +58,11 @@ syntax and the standard library may still change between minor versions.
 
 ### Standard library
 
+- Priority queue in `stdlib/qs.scaml`: `make_pqueue cmp` (a binary heap,
+  `cmp` like `compare`: negative comes out first; `(^a b -> compare b a)`
+  for the largest first), `pqueue_of_list cmp l`, `x :< pq`, `pop`, `top`,
+  `is_empty`, `len`, `pqueue_to_list` (in the order they come out),
+  printed as `PQueue [ 1; 2; 4 ]`.
 - `fold_right` on a `Queue` or a `Stack` builds one list instead of two
   (no more `List.rev`): twice as fast (0.55 s → 0.25 s over 10⁷ elements).
 - `stdlib/linear.scaml` (`#use "stdlib/linear.scaml"`): linear
@@ -69,7 +74,15 @@ syntax and the standard library may still change between minor versions.
   `coeff`, `satisfies` (for any relation); and `solve` (equations only, Gauss-Jordan,
   partial pivoting): `Unique [ ("x", 1.); ("y", 2.) ]`, `NoSolution`, or
   `Infinite [ ("x", -y + 1); ("y", y) ]`, every variable as an expression
-  of the free ones, `pick [("y", 3.)]` giving one of its solutions.
+  of the free ones, `pick [("y", 3.)]` giving one of its solutions. `solve_for ["x"] eqs`
+  gives some variables only, as values or in terms of the variables the
+  equations leave free: `Solved [ ("x", -y + 1) ]`, or `Unsolvable`.
+  Linear programming: `minimize`, `maximize` an expression under
+  relations (`==`, `<=`, `>=`), `feasible` for values satisfying them;
+  `~integers=["b"]` for integer variables (branch and bound), which also
+  allow `<` and `>` (and so the big-M encoding of an `if`). The simplex in
+  two phases, Bland's rule; every variable free unless constrained:
+  `Optimal (12., [ ("x", 4.); ("y", 0.) ])`, `Infeasible`, `Unbounded`.
 - `stdlib/qs.scaml` (`#use "stdlib/qs.scaml"`): queues (`Queue.t`) and
   stacks (`Stack.t`), `make_queue ()`, `make_stack ()`, `init_queue n f`,
   `init_stack n f`. `x :< q` pushes at the back of a queue, `x :> s` on a
@@ -158,6 +171,11 @@ syntax and the standard library may still change between minor versions.
 
 ### Fixed
 
+- A trait call on a container whose elements stay a type variable (`len`
+  on an `'a array` in a generic function called from an impl polymorphic
+  in them, like `op :<`) had no impl: the impl is now applied to a locally
+  abstract type, when it needs only types from its parameter. And an error
+  on such a type names it `'a`, not `'x___elem0____scaml_r1`.
 - In an impl on a type with named parameters (`impl iterable of (k, v)
   Hashtbl.t`), a method calling another of its own methods (`fn iter f x {
   iteri (^_ e -> f e) x }`) made the impl unusable ("No impl of `iter`").

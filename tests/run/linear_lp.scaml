@@ -1,0 +1,29 @@
+// stdlib/linear.scaml: linear programming, the simplex and branch and bound.
+#use "stdlib/linear.scaml"
+fn main () {
+  let x = var "x"; let y = var "y"; let b = var "b";
+  // classic: max 3x + 2y, x + y <= 4, x + 3y <= 6, x, y >= 0  -> 12 at (4, 0)
+  println (maximize (3 * x + 2 * y) [ x + y <= 4 ; x + 3 * y <= 6 ; x >= 0 ; y >= 0 ]);
+  // min x + y, x + 2y >= 3, 3x + y >= 4 -> x=1, y=1, 2
+  println (minimize (x + y) [ x + 2 * y >= 3 ; 3 * x + y >= 4 ; x >= 0 ; y >= 0 ]);
+  println (minimize x [ x >= 1 ; x <= 0 ]);
+  println (maximize x [ x >= 1 ]);
+  // integers: max x + y, 2x + 2y <= 7 -> 3 (reals: 3.5)
+  println (maximize (x + y) [ 2 * x + 2 * y <= 7 ; x >= 0 ; y >= 0 ]);
+  println (maximize ~integers=["x"; "y"] (x + y) [ 2 * x + 2 * y <= 7 ; x >= 0 ; y >= 0 ]);
+  // big-M: x = y + 48 if y < 460 else x = y - 10, x + y = 1000, y integer
+  let m = 100000;
+  let cons = [
+    b >= 0 ; b <= 1 ;
+    y <= 459 + m * (1 - b) ;  y >= 460 - m * b ;
+    x - y - 48 <= m * (1 - b) ; x - y - 48 >= 0 - m * (1 - b) ;
+    x - y + 10 <= m * b ; x - y + 10 >= 0 - m * b ;
+    x + y == 1000
+  ];
+  println (feasible ~integers=["b"; "y"] cons);
+  println (feasible ~integers=["b"; "y"] (List.tl (List.rev cons) @ [ x + y == 900 ]));
+  // strict on integers
+  println (maximize ~integers=["x"] x [ x < 10 ]);
+  println (try maximize x [ x < 10 ] with { | Failure m -> { println m; Infeasible } });
+  println (feasible [ x + y == 1 ; x - y == 3 ]);
+}

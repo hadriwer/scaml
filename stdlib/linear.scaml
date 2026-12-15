@@ -17,6 +17,9 @@
 //   let x = var "x";
 //   let y = var "y";
 //   solve [ 2 * x + y == 4 ; x - y == -1 ]    // Unique [ ("x", 1.); ("y", 2.) ]
+//   solve_for ["x"] [ x + y == 1 ; y == 2 ]   // Solved [ ("x", -1) ]
+//   maximize ~integers=["x"; "y"] (x + y) [ 2 * x + 2 * y <= 7 ; x >= 0 ; y >= 0 ]
+//                                             // Optimal (3., [ ("x", 3.); ("y", 0.) ])
 
 // An expression as written: built by the operators below, never by hand.
 type linexpr {
@@ -278,26 +281,35 @@ fn satisfies env r {
   }
 }
 
-fn solve eqs {
-  let eps = 1e-9;
-  // every equation as `terms = k`: lhs - rhs, its constant moved right
-  let forms = List.map (^r -> match r {
+// Every equation as `terms = k` (lhs - rhs, its constant moved right).
+fn equation_forms eqs {
+  List.map (^r -> match r {
     | Eq (a, b) -> normal_form (Sub (a, b))
     | _ -> failwith "linear: solve takes equations (`==`) only"
-  }) eqs;
-  let vars = List.sort_uniq compare (List.concat_map (^(t, _) -> List.map fst t) forms);
+  }) eqs
+}
+
+// One row per equation: its coefficients for `vars` (an array), then its
+// constant.
+fn equation_rows vars forms {
   let n = len vars;
-  let rows = Array.of_list (List.map (^(t, c) -> {
+  Array.of_list (List.map (^(t, c) -> {
     let row = Array.make (n + 1) 0.;
     iteri (^j v -> match List.assoc_opt v t { | Some k -> row[j] = k | None -> () }) vars;
     row[n] = 0. - c;
     row
-  }) forms);
+  }) forms)
+}
+
+// Gauss-Jordan on the first `p` columns of `rows` (the others, up to the
+// constant at `n`, carried along). `pivots[j]`: the row of column `j`'s
+// pivot, or -1; with the number of pivots.
+fn eliminate rows p n {
+  let eps = 1e-9;
   let m = len rows;
-  // `pivots[j]`: the row of variable `j`'s pivot, if any
-  let pivots = Array.make n (-1);
+  let pivots = Array.make p (-1);
   let r = ref 0;
-  for (0..n) (^j -> {
+  for (0..p) (^j -> {
     if *r < m then {
       // the row from `r` on with the largest coefficient for `j`
       let best = fold_left (^b i -> if Float.abs rows[i][j] > Float.abs rows[b][j] then i else b) (*r) ((*r)..m);
@@ -305,8 +317,8 @@ fn solve eqs {
         let tmp = rows[best];
         rows[best] = rows[*r];
         rows[*r] = tmp;
-        let p = rows[*r][j];
-        for (0..=n) (^k -> rows[*r][k] = rows[*r][k] / p);
+        let piv = rows[*r][j];
+        for (0..=n) (^k -> rows[*r][k] = rows[*r][k] / piv);
         for (0..m) (^i -> {
           if i != *r then {
             let f = rows[i][j];
@@ -318,21 +330,58 @@ fn solve eqs {
       }
     }
   });
+  (pivots, *r)
+}
+
+// A row solved for its pivot: its constant, minus its terms on the columns
+// `ks` (of `vars`).
+fn row_value vars row ks {
+  let n = len vars;
+  fold_left (^acc k -> if Float.abs row[k] > 1e-9 then Sub (acc, Scale (row[k], Var vars[k])) else acc) (Const row[n]) ks
+}
+
+fn solve eqs {
+  let eps = 1e-9;
+  let forms = equation_forms eqs;
+  let vars = Array.of_list (List.sort_uniq compare (List.concat_map (^(t, _) -> List.map fst t) forms));
+  let n = len vars;
+  let rows = equation_rows vars forms;
+  let (pivots, r) = eliminate rows n n;
+  let free = List.filter (^k -> pivots[k] < 0) (List.init n Fun.id);
   // a row `0 = k`, k not 0: no solution
-  if exists (^i -> Float.abs rows[i][n] > eps) ((*r)..m) then NoSolution
-  else if exists (^p -> p < 0) pivots then {
+  if exists (^i -> Float.abs rows[i][n] > eps) (r..(len rows)) then NoSolution
+  else if free != [] then
     // a pivot variable: its row's constant, minus its free variables' terms
-    Infinite (List.mapi (^j v -> {
-      if pivots[j] < 0 then (v, Var v)
-      else {
-        let row = rows[pivots[j]];
-        let e = fold_left (^acc (f, k) -> if Float.abs k > eps then Sub (acc, Scale (k, Var f)) else acc)
-          (Const row[n]) (List.filteri (^k _ -> pivots[k] < 0) (List.mapi (^k v -> (v, row[k])) vars));
-        (v, e)
-      }
-    }) vars)
-  }
-  else Unique (List.mapi (^j v -> (v, rows[pivots[j]][n])) vars)
+    Infinite (List.init n (^j -> if pivots[j] < 0 then (vars[j], Var vars[j]) else (vars[j], row_value vars rows[pivots[j]] free)))
+  else Unique (List.init n (^j -> (vars[j], rows[pivots[j]][n])))
+}
+
+// What `solve_for` finds: the variables asked for, each as a value (a
+// `Const`) or, if the equations leave some freedom, an expression of the
+// variables left free (an asked one left free stands for itself).
+type expressed {
+  | Solved of (string, linexpr) list
+  | Unsolvable
+}
+
+// Solves `eqs` for the variables `asked` only: the others are solved too,
+// but only the asked ones given, in terms of the variables the equations
+// leave free. `solve_for ["x"] [ x + y == 1 ; y == 2 ]` is `Solved [ ("x",
+// -1) ]`, `solve_for ["x"] [ x + y == 1 ]` is `Solved [ ("x", -y + 1) ]`.
+fn solve_for asked eqs {
+  let eps = 1e-9;
+  let forms = equation_forms eqs;
+  let all = List.sort_uniq compare (List.concat_map (^(t, _) -> List.map fst t) forms);
+  // the asked variables first: they get the pivots, so the free ones are
+  // among the others when there's a choice
+  let vars = Array.of_list (asked @ List.filter (^v -> not (List.mem v asked)) all);
+  let n = len vars;
+  let rows = equation_rows vars forms;
+  let (pivots, r) = eliminate rows n n;
+  let free = List.filter (^k -> pivots[k] < 0) (List.init n Fun.id);
+  if exists (^i -> Float.abs rows[i][n] > eps) (r..(len rows)) then Unsolvable
+  else Solved (List.init (len asked) (^j ->
+    if pivots[j] < 0 then (vars[j], Var vars[j]) else (vars[j], row_value vars rows[pivots[j]] free)))
 }
 
 // The free variables of a solution: none for a `Unique` one.
@@ -353,5 +402,220 @@ fn pick env sol {
       let full = List.map (^v -> (v, Option.value ~default=0. (List.assoc_opt v env))) (free_variables sol);
       List.map (^(v, e) -> (v, eval full e)) exprs
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Linear programming: `minimize`, `maximize` an expression under relations
+// (`==`, `<=`, `>=`; `<`, `>` between integers), some variables integers
+// (`~integers=["b"]`). The simplex, in two phases (Bland's rule: never
+// cycles), and branch and bound for the integers. Every variable is free
+// (of any sign): `x >= 0` is a constraint like the others.
+
+// What `minimize`, `maximize` find: the optimum and the values giving it.
+type optimum {
+  | Optimal of float, (string, float) list
+  | Infeasible
+  | Unbounded
+}
+
+// Pivots the tableau `tab` (its right side at column `w`), and the cost
+// row `z`, on row `i`, column `j`.
+fn pivot tab basis z w i j {
+  let p = tab[i][j];
+  for (0..=w) (^k -> tab[i][k] = tab[i][k] / p);
+  for (0..(len tab)) (^r -> {
+    if r != i then {
+      let f = tab[r][j];
+      if f != 0. then for (0..=w) (^k -> tab[r][k] = tab[r][k] - f * tab[i][k])
+    }
+  });
+  let f = z[j];
+  if f != 0. then for (0..=w) (^k -> z[k] = z[k] - f * tab[i][k]);
+  basis[i] = j
+}
+
+// Minimizes `cost` (one per column, the right side at column `len cost`)
+// from the basis `basis`, the columns from `limit` on never entering.
+// `false`: unbounded.
+fn run_simplex tab basis cost limit {
+  let eps = 1e-9;
+  let m = len tab;
+  let w = len cost;
+  // the reduced costs
+  let z = Array.init (w + 1) (^j -> if j < w then cost[j] else 0.);
+  for (0..m) (^i -> {
+    let cb = cost[basis[i]];
+    if cb != 0. then for (0..=w) (^j -> z[j] = z[j] - cb * tab[i][j])
+  });
+  // Bland: the first column that lowers the cost
+  fn entering j { if j >= limit then -1 else if z[j] < 0. - eps then j else entering (j + 1) }
+  // the smallest ratio, ties to the smallest basic column
+  fn leaving j {
+    fold_left (^best i -> {
+      if tab[i][j] > eps then {
+        if best < 0 then i
+        else {
+          let r = tab[i][w] / tab[i][j];
+          let br = tab[best][w] / tab[best][j];
+          if r < br - eps || (r <= br + eps && basis[i] < basis[best]) then i else best
+        }
+      } else best
+    }) (-1) (0..m)
+  }
+  fn step () {
+    let j = entering 0;
+    if j < 0 then true
+    else {
+      let i = leaving j;
+      if i < 0 then false else { pivot tab basis z w i j; step () }
+    }
+  }
+  step ()
+}
+
+// Minimizes `cost . x` (`cost` over `vars`, an array) under `rows`, each
+// `(coefficients, kind, b)`: `a . x <= b` (kind -1), `>= b` (1), `= b` (0).
+fn simplex vars rows cost {
+  let eps = 1e-9;
+  let n = len vars;
+  // `b >= 0`: a row with a negative right side is negated
+  let rows = Array.of_list (List.map (^(a, kind, b) ->
+    if b < 0. then (Array.map (^x -> 0. - x) a, 0 - kind, 0. - b) else (a, kind, b)) rows);
+  let m = len rows;
+  let kinds = Array.map (^(_, kind, _) -> kind) rows;
+  let ns = fold_left (^acc kind -> if kind != 0 then acc + 1 else acc) 0 kinds;
+  let na = fold_left (^acc kind -> if kind >= 0 then acc + 1 else acc) 0 kinds;
+  // columns: x+ and x- (x = x+ - x-), the slacks, the artificials, the right side
+  let first_art = 2 * n + ns;
+  let w = first_art + na;
+  let tab = Array.init m (^_ -> Array.make (w + 1) 0.);
+  let basis = Array.make m 0;
+  let s = ref (2 * n);
+  let ar = ref first_art;
+  for (0..m) (^i -> {
+    let (a, kind, b) = rows[i];
+    for (0..n) (^j -> { tab[i][j] = a[j]; tab[i][n + j] = 0. - a[j] });
+    tab[i][w] = b;
+    if kind != 0 then {
+      tab[i][*s] = if kind < 0 then 1. else -1.;
+      if kind < 0 then basis[i] = *s;
+      s += 1
+    };
+    if kind >= 0 then { tab[i][*ar] = 1.; basis[i] = *ar; ar += 1 }
+  });
+  // phase 1: the artificials down to 0, or no solution
+  ignore (run_simplex tab basis (Array.init w (^j -> if j >= first_art then 1. else 0.)) w);
+  let left = fold_left (^acc i -> if basis[i] >= first_art then acc + tab[i][w] else acc) 0. (0..m);
+  if left > 1e-7 then Infeasible
+  else {
+    // an artificial still basic (at 0) leaves the basis, unless its row is
+    // redundant (all 0)
+    let dummy = Array.make (w + 1) 0.;
+    for (0..m) (^i -> {
+      if basis[i] >= first_art then {
+        fn col j { if j >= first_art then -1 else if Float.abs tab[i][j] > eps then j else col (j + 1) }
+        let j = col 0;
+        if j >= 0 then pivot tab basis dummy w i j
+      }
+    });
+    // phase 2: the cost, the artificials kept out
+    let c2 = Array.init w (^j -> if j < n then cost[j] else if j < 2 * n then 0. - cost[j - n] else 0.);
+    if run_simplex tab basis c2 first_art then {
+      fn value_of c { fold_left (^acc i -> if basis[i] == c then tab[i][w] else acc) 0. (0..m) }
+      let xs = Array.init n (^j -> value_of j - value_of (n + j));
+      Optimal (fold_left (^acc j -> acc + cost[j] * xs[j]) 0. (0..n), List.init n (^j -> (vars[j], xs[j])))
+    }
+    else Unbounded
+  }
+}
+
+// A relation as a simplex row over the variables of `idx` (name -> column).
+// `<`, `>` only between integers: `a < b` is `a <= b - 1`.
+fn lp_row idx n integers r {
+  let (a, sym, b) = relation_parts r;
+  let (terms, c) = normal_form (Sub (a, b));
+  let coeffs = Array.make n 0.;
+  iter (^(v, k) -> coeffs[Hashtbl.find idx v] = k) terms;
+  let strict = ^() -> {
+    if forall (^(v, k) -> List.mem v integers && Float.is_integer k) terms && Float.is_integer c then 1.
+    else failwith "linear: `<`, `>` only between integers (variables in ~integers, integer coefficients): use `<=`, `>=`"
+  };
+  match sym {
+  | "=" -> (coeffs, 0, 0. - c)
+  | "<=" -> (coeffs, -1, 0. - c)
+  | ">=" -> (coeffs, 1, 0. - c)
+  | "<" -> (coeffs, -1, 0. - c - strict ())
+  | ">" -> (coeffs, 1, 0. - c + strict ())
+  | _ -> failwith "linear: `!=` can't be a constraint"
+  }
+}
+
+// rounding noise off: 3.0000000001 is 3, -0 is 0
+fn clean x { if Float.abs (x - Float.round x) < 1e-9 then Float.round x + 0. else x }
+
+// The smallest `obj` under `cons`, the variables in `integers` integers:
+// `minimize ~integers=["b"] (x + y) [ x >= 0 ; ... ]`.
+fn minimize ?(integers=[]) obj cons {
+  let vars = Array.of_list (List.sort_uniq compare (variables obj @ List.concat_map (^r -> {
+    let (a, _, b) = relation_parts r;
+    variables (Sub (a, b))
+  }) cons));
+  let n = len vars;
+  let idx = Hashtbl.create 16;
+  iteri (^i v -> Hashtbl.replace idx v i) vars;
+  let (oterms, oc) = normal_form obj;
+  let cost = Array.make n 0.;
+  iter (^(v, k) -> cost[Hashtbl.find idx v] = k) oterms;
+  let base = List.map (lp_row idx n integers) cons;
+  // branch and bound: the best integer solution so far
+  let best = ref None;
+  let nodes = ref 0;
+  fn fractional sol { List.find_opt (^(v, x) -> List.mem v integers && Float.abs (x - Float.round x) > 1e-6) sol }
+  fn branch extra {
+    nodes += 1;
+    if *nodes > 100000 then failwith "linear: branch and bound past 100000 problems";
+    match simplex vars (base @ extra) cost {
+    | Optimal (v, sol) -> {
+        let worse = match *best { | Some (bv, _) -> v >= bv - 1e-9 | None -> false };
+        if not worse then {
+          match fractional sol {
+          | None -> best := Some (v, sol)
+          | Some (name, x) -> {
+              branch (extra @ [ lp_row idx n integers (Var name <= Float.floor x) ]);
+              branch (extra @ [ lp_row idx n integers (Var name >= Float.floor x + 1.) ])
+            }
+          }
+        }
+      }
+    | _ -> ()
+    }
+  }
+  match simplex vars base cost {
+  | Unbounded -> Unbounded
+  | Infeasible -> Infeasible
+  | _ -> {
+      branch [];
+      match *best {
+      | None -> Infeasible
+      | Some (v, sol) -> Optimal (clean (v + oc), List.map (^(name, x) -> (name, clean x)) sol)
+      }
+    }
+  }
+}
+
+// The largest `obj` under `cons`.
+fn maximize ?(integers=[]) obj cons {
+  match minimize ~integers=integers (Scale (-1., obj)) cons {
+  | Optimal (v, sol) -> Optimal (0. - v, sol)
+  | r -> r
+  }
+}
+
+// Values satisfying `cons`, if any.
+fn feasible ?(integers=[]) cons {
+  match minimize ~integers=integers (Const 0.) cons {
+  | Optimal (_, sol) -> Some sol
+  | _ -> None
   }
 }

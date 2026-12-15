@@ -1,0 +1,67 @@
+// stdlib/linear.scaml: random integer programs in a box against brute force,
+// a knapsack against dynamic programming.
+#use "stdlib/linear.scaml"
+fn rnd a b { a + Random.int (b - a + 1) }
+fn random_programs () {
+  Random.init 42;
+  let x = var "x"; let y = var "y"; let z = var "z";
+  let bad = ref 0;
+  let feas = ref 0;
+  for (0..400) (^t -> {
+    let nc = rnd 1 4;
+    let cs = List.init nc (^_ -> (rnd (-5) 5, rnd (-5) 5, rnd (-5) 5, rnd (-10) 20, rnd 0 2));
+    let rel = ^(a, b, c, d, k) -> {
+      let e = a * x + b * y + c * z;
+      if k == 0 then e <= d else if k == 1 then e >= d else e == d
+    };
+    let box = [ x >= -3 ; x <= 3 ; y >= -3 ; y <= 3 ; z >= -3 ; z <= 3 ];
+    let (oa, ob, oc) = (rnd (-4) 4, rnd (-4) 4, rnd (-4) 4);
+    let res = maximize ~integers=["x"; "y"; "z"] (oa * x + ob * y + oc * z) (box @ List.map rel cs);
+    // brute force
+    let best = ref None;
+    for (-3..=3) (^i -> for (-3..=3) (^j -> for (-3..=3) (^k -> {
+      let ok = List.for_all (^(a, b, c, d, kk) -> {
+        let e = a * i + b * j + c * k;
+        if kk == 0 then e <= d else if kk == 1 then e >= d else e == d
+      }) cs;
+      if ok then {
+        let v = oa * i + ob * j + oc * k;
+        match *best { | Some bv -> if v > bv then best := Some v | None -> best := Some v }
+      }
+    })));
+    match (res, *best) {
+    | (Optimal (v, sol), Some bv) -> {
+        feas += 1;
+        let okc = List.for_all (satisfies sol) (box @ List.map rel cs);
+        if Float.abs (v - to_float bv) > 1e-6 || not okc then { bad += 1; println (t, v, bv, okc) }
+      }
+    | (Infeasible, None) -> ()
+    | _ -> { bad += 1; println ("mismatch", t) }
+    }
+  });
+  println ("feasible", *feas, "bad", *bad);
+}
+
+fn knapsack () {
+  Random.init 7;
+  let n = 30;
+  let names = List.init n (^i -> "x" + to_string i);
+  let ws = List.init n (^_ -> 5 + Random.int 40);
+  let vs = List.init n (^_ -> 5 + Random.int 60);
+  let xs = List.map var names;
+  let weight = List.fold_left2 (^acc w xv -> acc + w * xv) (lin 0) ws xs;
+  let value = List.fold_left2 (^acc v xv -> acc + v * xv) (lin 0) vs xs;
+  let cons = (weight <= 300) :: List.concat_map (^xv -> [ xv >= 0 ; xv <= 1 ]) xs;
+  let dp = Array.make 301 0;
+  List.iter2 (^w v -> for (0..=(300 - w)) (^k -> { let c = 300 - k; dp[c] = max dp[c] (dp[c - w] + v) })) ws vs;
+  println dp[300];
+  match maximize ~integers=names value cons {
+  | Optimal (v, _) -> println v
+  | r -> println r
+  }
+}
+
+fn main () {
+  random_programs ();
+  knapsack ();
+}

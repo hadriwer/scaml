@@ -1,0 +1,11 @@
+// `print` needs the elements' type, which stays a type variable here.
+type a pq { heap of a array ref; size of int ref }
+fn push x pq {
+  if *pq.size == len (*pq.heap) then pq.heap := Array.make 4 x;
+  println (*pq.heap);
+}
+impl pushable_back of pq { op :< x p { push x p } }
+fn main () {
+  let p = { heap = ref [||]; size = ref 0 };
+  3 :< p;
+}
