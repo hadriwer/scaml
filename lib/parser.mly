@@ -491,6 +491,65 @@ let mklocalfn loc name params body rest =
    tell the two apart from the name alone. bin/main.ml's dispatch rewrite
    resolves those calls instead; see [harvest_dispatch]'s [module_binding]
    handling. *)
+(* `f"{} == {}"`: a function of one argument per `{}`, each shown by
+   `showable`'s `sprint`: `^a b -> sprint a ^ " == " ^ sprint b`. `{{`, `}}`
+   for a brace; no `{}`, the string itself. Each `{}`'s nodes get locations
+   of their own, inside the literal: a trait call is dispatched by its
+   location. *)
+let mk_fstring (loc : Location.t) s =
+  let n = String.length s in
+  let at k = { loc.loc_start with pos_cnum = loc.loc_start.pos_cnum + 2 + k } in
+  let span a b = { Location.loc_start = at a; loc_end = at b; loc_ghost = true } in
+  let error msg = raise (Location.Error (Location.error ~loc msg)) in
+  (* pieces, in order: `Lit text` or `Hole offset` *)
+  let rec pieces i lit =
+    let flush acc = if Buffer.length lit = 0 then acc else `Lit (Buffer.contents lit) :: acc in
+    if i >= n then flush []
+    else
+      match s.[i], (if i + 1 < n then Some s.[i + 1] else None) with
+      | '{', Some '{' -> Buffer.add_char lit '{'; pieces (i + 2) lit
+      | '}', Some '}' -> Buffer.add_char lit '}'; pieces (i + 2) lit
+      | '{', Some '}' ->
+        let before = flush [] in
+        List.rev_append (List.rev before) (`Hole i :: pieces (i + 2) (Buffer.create 16))
+      | '{', _ -> error "in a format, `{` opens a `{}` (write `{{` for a brace)"
+      | '}', _ -> error "in a format, a lone `}` (write `}}` for a brace)"
+      | c, _ -> Buffer.add_char lit c; pieces (i + 1) lit
+  in
+  let ps = pieces 0 (Buffer.create 16) in
+  let holes = List.filter_map (function `Hole i -> Some i | `Lit _ -> None) ps in
+  let param i = Printf.sprintf "scaml_f%d" i in
+  let parts =
+    List.map
+      (function
+        | `Lit t -> Ast_helper.Exp.constant ~loc:(span 0 0) (Ast_helper.Const.string t)
+        | `Hole i ->
+          Ast_helper.Exp.apply ~loc:(span i (i + 1))
+            (mkident (span i (i + 2)) "sprint")
+            [ (Nolabel, mkident (span (i + 1) (i + 2)) (param i)) ])
+      ps
+  in
+  let concat a b =
+    Ast_helper.Exp.apply ~loc:{ loc with loc_ghost = true }
+      (Ast_helper.Exp.ident ~loc:{ loc with loc_ghost = true }
+         (Location.mkloc (Longident.Ldot (Location.mkloc (Longident.Lident "Stdlib") loc, Location.mkloc "^" loc)) loc))
+      [ (Nolabel, a); (Nolabel, b) ]
+  in
+  let body =
+    match parts with
+    | [] -> Ast_helper.Exp.constant ~loc (Ast_helper.Const.string "")
+    | first :: rest -> List.fold_left concat first rest
+  in
+  match holes with
+  | [] -> { body with pexp_loc = loc }
+  | _ ->
+    Ast_helper.Exp.function_ ~loc
+      (List.map
+         (fun i ->
+           { pparam_loc = loc; pparam_desc = Pparam_val (Nolabel, None, Ast_helper.Pat.var ~loc:(span (i + 1) (i + 2)) (Location.mkloc (param i) loc)) })
+         holes)
+      None (Pfunction_body body)
+
 let mkimplmethod loc name params body =
   match params with
   | [] ->
@@ -785,6 +844,7 @@ let load_used_file loc path : Parsetree.structure =
 %token <string> IDENT FLOAT QIDENT
 %token <string> OP_ASSIGN OP_OR OP_AND OP_CMP OP_AT OP_CONS OP_ADD OP_MUL OP_POW
 %token <string> STRING
+%token <string> FSTRING
 %token LPAREN RPAREN LBRACE RBRACE COMMA SEMICOLON EQ LBRACK RBRACK
 %token LET IF THEN ELSE FUN ARROW TRUE FALSE FN OP USE TIME TRACE TRAIT IMPL TYPE OF
 %token QUESTION TILDE
@@ -1681,6 +1741,7 @@ app:
 atom:
   | n = INT { Ast_helper.Exp.constant ~loc:(mkloc $startpos $endpos) (Ast_helper.Const.int n) }
   | s = STRING { Ast_helper.Exp.constant ~loc:(mkloc $startpos $endpos) (Ast_helper.Const.string s) }
+  | s = FSTRING { mk_fstring (mkloc $startpos $endpos) s }
   | f = FLOAT { Ast_helper.Exp.constant ~loc:(mkloc $startpos $endpos) (Ast_helper.Const.float f) }
   | c = CHAR { Ast_helper.Exp.constant ~loc:(mkloc $startpos $endpos) (Ast_helper.Const.char c) }
   | TRUE { mkbool (mkloc $startpos $endpos) true }

@@ -7,6 +7,12 @@ syntax and the standard library may still change between minor versions.
 
 ### Language
 
+- Formats: `f"{} == {}"` is a function of one argument per `{}`, giving
+  the string with each shown by `showable` whatever its type: `println
+  (f"{} == {}" 1 2)`, `1 |> f"x = {}" |> println`, `map (f"[{}]") l`,
+  applied in part like any function. `{{`, `}}` for a brace. `showable`
+  gets `sprint` (what `print` prints, as a string: a default, from the
+  output captured).
 - Default methods in a trait: a method given a body there (`fn println x {
   print x; scaml_print_newline () }`, after its `fn println of a -> unit`)
   is put in each impl that doesn't define its own, and overridden by one

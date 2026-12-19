@@ -45,10 +45,14 @@ trait showable {
     fn println of a -> unit
     // by default: `print`, then a newline
     fn println x { print x; scaml_print_newline () }
+    // as a string, what `print` would print (for `f"{}"`)
+    fn sprint of a -> string
+    fn sprint x { scaml_capture (^() -> print x) }
 }
 
 impl showable of string {
     fn print s { scaml_print_string s }
+    fn sprint s { s }
 }
 
 impl showable of bytes {

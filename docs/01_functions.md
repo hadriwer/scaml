@@ -322,6 +322,33 @@ work.
 A lambda that is never called has no type to learn: its `+` can't be
 picked, and the error says so (`Can't tell which impl of + ...`).
 
+## Formats: `f"{}"`
+
+A format is a function too: `f"{} == {}"` takes one argument per `{}`
+and gives the string with each one shown by `showable` (the way `print`
+shows it), whatever its type. Like any function, it can be applied in
+part, passed to `map`, or kept in a value:
+
+```rust
+type color { | Red | Green }
+
+fn main () {
+    println (f"{} == {}" 1 2);               // 1 == 2
+    1 |> f"x = {}" |> println;                // x = 1
+    println (f"{} {} {}" "a" [ 1; 2 ] Red);   // a [ 1; 2 ] Red
+    iter println (map (f"[{}]") [ 1; 2 ]);    // [1]  [2]
+    let pair = f"({}, {})" 3;                 // waits for the second
+    println (pair 4);                         // (3, 4)
+    println f"{{braces}}";                    // {braces}: no `{}`, a string
+}
+```
+
+`println f"{}" 1` would give `println` two arguments: put the format and
+its arguments in parentheses, or pipe them. A missing or an extra
+argument is a type error, as for any function. `{{` and `}}` write a brace.
+For a type of yours, `f"{}"` uses its `print` (`showable`'s `sprint`, by
+default what `print` prints, as a string).
+
 ## η-reduction
 
 A function that only passes its last arguments on can drop them, as in

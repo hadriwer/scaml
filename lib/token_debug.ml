@@ -3,6 +3,7 @@ let string_of_token : Parser.token -> string = function
   | Parser.OP_ASSIGN s | Parser.OP_CONS s | Parser.OP_ADD s | Parser.OP_MUL s | Parser.OP_POW s -> Printf.sprintf "OP %s" s
   | Parser.INT n -> Printf.sprintf "INT %d" n
   | Parser.IDENT s -> Printf.sprintf "IDENT %S" s
+  | Parser.FSTRING s -> Printf.sprintf "FSTRING %S" s
   | Parser.STRING s -> Printf.sprintf "STRING %S" s
   | Parser.EQ -> "EQ"
   | Parser.LPAREN -> "LPAREN"

@@ -10,7 +10,7 @@ language with a lightweight, Rust-inspired syntax that compiles to OCaml.
    on nested types.
 1. [Functions and operators](01_functions.md): defining functions and
    operators, your first program, recursion, anonymous functions,
-   η-reduction and `function`.
+   formats (`f"{} == {}"`), η-reduction and `function`.
 2. [Loops](02_loops.md): ranges, `iter`, and building your own `for`.
 
 ## Running the examples

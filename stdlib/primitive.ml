@@ -36,12 +36,21 @@ let scaml_div_float = ( /. )
 let scaml_mod_float a b = (int_of_float a) mod (int_of_float b) |> float_of_int
 
 let scaml_concat_string = ( ^ )
-(* PRINT *)
-let scaml_print_string = print_string
-let scaml_print_newline = print_newline
-let scaml_print_int = print_int
-let scaml_print_float = print_float
-let scaml_print_char = print_char
+(* PRINT: to stdout, or, inside [scaml_capture], to its buffer *)
+let scaml_capture_buf : Buffer.t option ref = ref None
+let scaml_print_string s = match !scaml_capture_buf with Some b -> Buffer.add_string b s | None -> print_string s
+let scaml_print_newline () = match !scaml_capture_buf with Some b -> Buffer.add_char b '\n' | None -> print_newline ()
+let scaml_print_int i = scaml_print_string (string_of_int i)
+let scaml_print_float f = scaml_print_string (string_of_float f)
+let scaml_print_char c = match !scaml_capture_buf with Some b -> Buffer.add_char b c | None -> print_char c
+
+(* What [f ()] prints, as a string (nothing printed). *)
+let scaml_capture f =
+  let saved = !scaml_capture_buf in
+  let b = Buffer.create 16 in
+  scaml_capture_buf := Some b;
+  Fun.protect ~finally:(fun () -> scaml_capture_buf := saved) f;
+  Buffer.contents b
 
 (* RANGES: walked with OCaml's `for` on ints, `low`, `low + st`, ... (`st`
    already of the right sign, 0 for an empty range), up to `high`, included

@@ -1,0 +1,35 @@
+// Formats: f"{}", a function of one argument per `{}`, each shown by
+// `showable` (`sprint`), also inside a `print` of the program's own.
+type point { x of int; y of int }
+impl showable of point {
+  fn print p { print (f"P({}, {})" p.x p.y) }
+}
+fn nested () {
+  let p = { x = 1; y = 2 };
+  println p;
+  println (f"point: {}, liste: {}" p [ p; p ]);
+  println (String.length (f"{}" p));
+}
+
+fn reused () {
+  let g = f"<{}>";
+  println (g 1);
+  println (g "a");
+}
+
+type color { | Red | Green }
+fn main () {
+  nested ();
+  reused ();
+  println (f"{} == {}" 1 2);
+  1 |> f"x = {}" |> println;
+  let eq = f"{} == {}";
+  println (eq 3 4);
+  iter println (map (f"[{}]") [ 1; 2; 3 ]);
+  println (f"{} et {} et {}" "texte" 2.5 [ "a"; "b" ]);
+  println (f"{} {} {}" (1, "x") Red (Some 'c'));
+  println f"pas de trou, {{accolades}}";
+  let pt = f"({}, {})" 3;
+  println (pt 4);
+  println (String.length (f"{}" 12345));
+}

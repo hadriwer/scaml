@@ -483,6 +483,7 @@ let tuple_showable_source n =
     \  type a = %s\n\
     \  let print ((%s) : a) = scaml_print_string \"(\"; %s; scaml_print_string \")\"\n\
     \  let println (v : a) = print v; scaml_print_newline ()\n\
+    \  let sprint (v : a) = scaml_capture (fun () -> print v)\n\
      end\n"
     n params ty pat prints
 
@@ -1036,6 +1037,19 @@ let readable_type_vars s =
         Buffer.add_string b (if k < 26 then Printf.sprintf "'%c" (Char.chr (Char.code 'a' + k)) else Printf.sprintf "'t%d" k)
       end
       else Buffer.add_string b v;
+      go !j
+    end
+    else if s.[i] >= 'A' && s.[i] <= 'Z' && (i = 0 || not (is_ident s.[i - 1])) then begin
+      (* an impl's alias, `Showable__unit.a`: the type it stands for *)
+      let j = ref i in
+      while !j < n && (is_ident s.[!j] || s.[!j] = '.') do incr j done;
+      let w = String.sub s i (!j - i) in
+      let l = String.length w in
+      let rec sep k = if k + 1 >= l then None else if w.[k] = '_' && w.[k + 1] = '_' then Some k else sep (k + 1) in
+      (match sep 0 with
+       | Some k when l > k + 4 && String.sub w (l - 2) 2 = ".a" && not (String.contains (String.sub w 0 (l - 2)) '.') ->
+         Buffer.add_string b (String.sub w (k + 2) (l - k - 4))
+       | _ -> Buffer.add_string b w);
       go !j
     end
     else (Buffer.add_char b s.[i]; go (i + 1))
@@ -2148,8 +2162,8 @@ let quoted_showable loc name =
             (Printf.sprintf
                (* `println` not through `print`: as a trait call, the
                   dispatch would send it to the unquoted impl. *)
-               "type a = %s\nlet print (x : a) = Printf.printf \"%s\" x\nlet println (x : a) = Printf.printf \"%s\\n\" x\n"
-               ty fmt fmt))))
+               "type a = %s\nlet print (x : a) = scaml_print_string (Printf.sprintf \"%s\" x)\nlet println (x : a) = scaml_print_string (Printf.sprintf \"%s\\n\" x)\nlet sprint (x : a) = Printf.sprintf \"%s\" x\n"
+               ty fmt fmt fmt))))
 
 (* The module a dictionary stands for: an impl, applied to the impls of its
    own elements ([nested], quoted for a string or a char, see

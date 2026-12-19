@@ -97,7 +97,14 @@ rule raw_token = parse
   | "]" { RBRACK }
   | "," { COMMA }
   | ";" { SEMICOLON }
-  | '"' { read_string (Buffer.create 16) lexbuf }
+  (* the literal's own start, not its closing quote's (read by another rule) *)
+  | '"' { let start = lexbuf.lex_start_p in let t = read_string (Buffer.create 16) lexbuf in lexbuf.lex_start_p <- start; t }
+  (* `f"{} == {}"`: a format, a function of one argument per `{}` *)
+  | "f\"" {
+      let start = lexbuf.lex_start_p in
+      let t = match read_string (Buffer.create 16) lexbuf with STRING s -> FSTRING s | t -> t in
+      lexbuf.lex_start_p <- start;
+      t }
   | qualified_ident as q { QIDENT q }
   | ident as id { IDENT id }
   | custom_sym as c { operator c }
