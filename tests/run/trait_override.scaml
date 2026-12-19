@@ -1,0 +1,16 @@
+// A definition of the program's own named like a trait method hides it
+// (with a warning): a function, a lambda in a `let`, a parameter, a
+// pattern's variable. The trait's method stays as it was elsewhere.
+fn len x { x * 2 }
+fn apply map x { map x }
+fn twice x { println (len x) }
+fn main () {
+  println (len 4);
+  twice 5;
+  println (apply (^x -> x + 1) 5);
+  let print = ^x -> ();
+  print 5;
+  match Some 2 { | Some iter -> println iter | None -> () };
+  println (List.length [1; 2; 3], String.length "abc");
+  println [ 1; 2 ];
+}

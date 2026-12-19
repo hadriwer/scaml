@@ -1,0 +1,6 @@
+// The warning for a definition hiding a trait method (here before an
+// error, so that the output shows it).
+fn len x { x * 2 }
+fn main () {
+  println (len 4 + undefined_name);
+}

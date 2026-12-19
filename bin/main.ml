@@ -2755,6 +2755,110 @@ let quietly f =
   ignore (Warnings.parse_options false "-a");
   Fun.protect ~finally:(fun () -> Warnings.restore saved) f
 
+(* A binding of the program's own, outside the impls, named like a trait
+   method (`fn len x { .. }`, `let print = ..`, a parameter `map`, a
+   top-level `op +`): it hides the method where OCaml's scope says so, and
+   dispatch, which goes by name, mustn't take its uses for trait calls. So
+   it and its uses (found by a typing of the program, as OCaml binds them)
+   are renamed, with a warning in the user's files. *)
+let rename_shadowing env (methods : (string * string * string list * (string * int) option list) list)
+    (prelude_and_entry : Parsetree.structure -> Parsetree.structure) (structure : Parsetree.structure) =
+  let trait_of = Hashtbl.create 64 in
+  List.iter (fun (n, t, _, _) -> Hashtbl.replace trait_of n t) methods;
+  let trait_locs = Hashtbl.create 16 in
+  List.iter
+    (fun (item : Parsetree.structure_item) ->
+      match item.pstr_desc with
+      | Pstr_modtype { pmtd_name; _ } -> Hashtbl.replace trait_locs pmtd_name.txt item.pstr_loc
+      | _ -> ())
+    structure;
+  (* cheap first: is any such name bound outside the impls at all? *)
+  let suspect = ref false in
+  let warn (name : string Location.loc) =
+    let file = name.loc.loc_start.pos_fname in
+    if file <> "" && not (String.length file >= 7 && String.sub file 0 7 = "stdlib/") then begin
+      let shown = SCaml.Op_names.prettify name.txt in
+      let what = if shown = name.txt then Printf.sprintf "`%s`" shown else Printf.sprintf "Operator `%s`" shown in
+      let trait = Hashtbl.find trait_of name.txt in
+      Location.print_report Format.err_formatter
+        { Location.kind = Report_warning "trait-override";
+          main =
+            Location.msg ~loc:name.loc "%s is a method of trait `%s`: this definition hides it (here, `%s` is this one)"
+              what trait shown;
+          sub =
+            (match Hashtbl.find_opt trait_locs trait with
+             | Some l -> [ Location.msg ~loc:l "the trait is here" ]
+             | None -> []);
+          footnote = None }
+    end
+  in
+  let pat_scan (it : Ast_iterator.iterator) (p : Parsetree.pattern) =
+    (match p.ppat_desc with
+     | Ppat_var name | Ppat_alias (_, name) when Hashtbl.mem trait_of name.txt -> suspect := true; warn name
+     | _ -> ());
+    Ast_iterator.default_iterator.pat it p
+  in
+  let scan = { Ast_iterator.default_iterator with pat = pat_scan; module_binding = (fun _ _ -> ()) } in
+  scan.structure scan structure;
+  if not !suspect then structure
+  else
+    match quietly (fun () -> Typemod.type_structure env (prelude_and_entry structure)) with
+    | exception _ -> structure
+    | typed, _, _, _, _ ->
+      let binds = Hashtbl.create 8 (* ident's unique name -> new name *)
+      and bind_locs = Hashtbl.create 8 (* loc_key -> new name *)
+      and ref_locs = Hashtbl.create 8 in
+      let count = ref 0 in
+      let pat (it : Tast_iterator.iterator) (type k) (p : k Typedtree.general_pattern) =
+        (match p.pat_desc with
+         | Tpat_var (id, name, _) | Tpat_alias (_, id, name, _, _)
+           when Hashtbl.mem trait_of name.txt && name.loc.loc_start.pos_fname <> "" && name.loc <> Location.none ->
+           incr count;
+           let fresh = Printf.sprintf "scaml_own%d_%s" !count name.txt in
+           Hashtbl.replace binds (Ident.unique_name id) fresh;
+           Hashtbl.replace bind_locs (loc_key name.loc) fresh;
+         | _ -> ());
+        Tast_iterator.default_iterator.pat it p
+      in
+      let expr (it : Tast_iterator.iterator) (e : Typedtree.expression) =
+        (match e.exp_desc with
+         | Texp_ident (Path.Pident id, lid, _) ->
+           (match Hashtbl.find_opt binds (Ident.unique_name id) with
+            | Some fresh -> Hashtbl.replace ref_locs (loc_key lid.loc) fresh
+            | None -> ())
+         | _ -> ());
+        Tast_iterator.default_iterator.expr it e
+      in
+      let no_modules (it : Tast_iterator.iterator) (si : Typedtree.structure_item) =
+        match si.str_desc with
+        | Tstr_module _ | Tstr_recmodule _ -> ()
+        | _ -> Tast_iterator.default_iterator.structure_item it si
+      in
+      (* bindings first, then their uses *)
+      let it1 = { Tast_iterator.default_iterator with pat; structure_item = no_modules } in
+      it1.structure it1 typed;
+      let it2 = { Tast_iterator.default_iterator with expr; structure_item = no_modules } in
+      it2.structure it2 typed;
+      if Hashtbl.length binds = 0 then structure
+      else begin
+        let pat (m : Ast_mapper.mapper) (p : Parsetree.pattern) =
+          match p.ppat_desc with
+          | Ppat_var ({ loc; _ } as v) when Hashtbl.mem bind_locs (loc_key loc) ->
+            { p with ppat_desc = Ppat_var { v with txt = Hashtbl.find bind_locs (loc_key loc) } }
+          | Ppat_alias (q, ({ loc; _ } as v)) when Hashtbl.mem bind_locs (loc_key loc) ->
+            { p with ppat_desc = Ppat_alias (m.pat m q, { v with txt = Hashtbl.find bind_locs (loc_key loc) }) }
+          | _ -> Ast_mapper.default_mapper.pat m p
+        in
+        let expr (m : Ast_mapper.mapper) (e : Parsetree.expression) =
+          match e.pexp_desc with
+          | Pexp_ident { txt = Longident.Lident _; loc } when Hashtbl.mem ref_locs (loc_key loc) ->
+            { e with pexp_desc = Pexp_ident (Location.mkloc (Longident.Lident (Hashtbl.find ref_locs (loc_key loc))) loc) }
+          | _ -> Ast_mapper.default_mapper.expr m e
+        in
+        let mapper = { Ast_mapper.default_mapper with pat; expr; module_binding = (fun _ mb -> mb) } in
+        mapper.structure mapper structure
+      end
+
 let probe_typecheck env (methods : (string * string * string list * (string * int) option list) list) (user_structure : Parsetree.structure) : Typedtree.structure =
   let probe_structure = build_probe_prelude methods @ user_structure @ [ entry_point ] in
   let fail exn =
@@ -4071,6 +4175,10 @@ let () =
       try
       if trait_methods = [] then user_structure
       else begin
+        let user_structure =
+          timed "rename shadowing" (fun () ->
+            rename_shadowing env trait_methods (fun s -> build_probe_prelude trait_methods @ s @ [ entry_point ]) user_structure)
+        in
         let abstract_types = collect_trait_abstract_types user_structure in
         let user_structure = ungeneralize_self_results trait_methods abstract_types (collect_overloads user_structure) user_structure in
         let user_structure =

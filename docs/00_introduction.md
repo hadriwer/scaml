@@ -132,6 +132,19 @@ tuple (`Rose of int, rose list`). One with a field that has no `print`, or
 containing itself through another type (a `Hashtbl.t`), gets none: write
 it.
 
+### A name of your own
+
+A definition of yours named like a trait method (`fn len x { .. }`, a
+`let print = ..`, a parameter `map`) is allowed: where OCaml's scope puts
+it, the name is yours, not the trait's, and the compiler warns about it:
+
+```
+File "main.scaml", line 1, characters 0-18:
+Warning trait-override: `len` is a method of trait `sizable`: this definition hides it (here, `len` is this one)
+```
+
+Everywhere else (the stdlib, the impls), `len` is still the trait's.
+
 ## Modular implicits
 
 Before compiling, SCaml checks the type of every expression and picks the

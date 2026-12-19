@@ -718,6 +718,13 @@ nothing called
 Hello, dog!
 Meow, Tom
 (true, false)
+=== run/trait_override.scaml
+8
+10
+6
+2
+(3, 3)
+[ 1; 2 ]
 === run/types.scaml
 3
 3.
@@ -815,6 +822,15 @@ exit 1
 === errors/trait_default_undeclared.scaml
 File "errors/trait_default_undeclared.scaml", line 5, characters 2-20:
 Error: a default for `g`, which trait `t` doesn't declare (`fn g of ..`)
+exit 1
+=== errors/trait_override_warning.scaml
+File "errors/trait_override_warning.scaml", line 3, characters 0-18:
+Warning trait-override: `len` is a method of trait `sizable`: this definition hides it (here, `len` is this one)
+File "stdlib/core.scaml", lines 622-624, characters 0-1:
+  the trait is here
+
+File "errors/trait_override_warning.scaml", line 5, characters 19-33:
+Error: Unbound value undefined_name
 exit 1
 === errors/type_mismatch.scaml
 File "errors/type_mismatch.scaml", line 2, characters 24-25:

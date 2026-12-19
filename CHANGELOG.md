@@ -177,6 +177,11 @@ syntax and the standard library may still change between minor versions.
 
 ### Fixed
 
+- A definition of the program's own named like a trait method (`fn len x
+  { x * 2 }`, `let print = ..`, a parameter `map`) was ignored where an
+  impl existed for the argument's type: `len 4` called `sizable`'s `len`.
+  It now hides the method where OCaml's scope says so, with a warning
+  (`trait-override`) pointing at the trait.
 - A trait call on a container whose elements stay a type variable (`len`
   on an `'a array` in a generic function called from an impl polymorphic
   in them, like `op :<`) had no impl: the impl is now applied to a locally
