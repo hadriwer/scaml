@@ -4,6 +4,10 @@
    cwd. *)
 let file : (string -> string option) ref = ref (fun _ -> None)
 
+(* The findlib packages named by `#package "..."` in the files parsed, in
+   order: bin/main.ml adds them to those of `-package`. *)
+let packages : string list ref = ref []
+
 (* Parser for a `#use`d `.scaml` file ([filename], [contents]). Set by
    bin/main.ml, since the parser can't call its own entry point from inside
    a semantic action. *)

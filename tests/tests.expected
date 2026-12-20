@@ -334,6 +334,13 @@ inner else
 3
 in a match
 10
+=== run/image.scaml
+(4, 6)
+(250, 240, 55)
+true
+[| [| (0, 255, 128) |] |]
+to_image: can't write a `.jpg` image (x.jpg): use .png, .bmp or .tga
+read_image: no such file missing.png
 === run/index_ops.scaml
 [| 11; 5; 3 |]
 103
@@ -549,6 +556,11 @@ big
 one or two
 other
 0
+=== run/package.scaml
+name
+scaml
+nd
+[ "a"; "b"; "c" ]
 === run/pow.scaml
 1024
 1
@@ -835,6 +847,14 @@ exit 1
 === errors/type_mismatch.scaml
 File "errors/type_mismatch.scaml", line 2, characters 24-25:
 Error: The constant 3 has type int but an expression was expected of type 'a list
+exit 1
+=== errors/unbound_module.scaml
+File "errors/unbound_module.scaml", line 4, characters 11-34:
+Error: Unbound module Yojson
+Hint: if `Yojson` comes from an OCaml library, pass its package to scamlc: `scamlc -package <pkg> ...` (`ocamlfind list` lists them)
+exit 1
+=== errors/unknown_package.scaml
+scamlc: -package no_such_package_for_scaml: no such package (`ocamlfind list` lists those installed; `opam install` adds one)
 exit 1
 === errors/uppercase_constant.scaml
 File "errors/uppercase_constant.scaml", line 1, characters 4-6:

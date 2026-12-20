@@ -28,6 +28,7 @@ let string_of_token : Parser.token -> string = function
   | Parser.FN -> "FN"
   | Parser.OP -> "OP"
   | Parser.USE -> "USE"
+  | Parser.PACKAGE -> "PACKAGE"
   | Parser.TIME -> "TIME"
   | Parser.TRACE -> "TRACE"
   | Parser.TRAIT -> "TRAIT"

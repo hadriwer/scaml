@@ -1,0 +1,84 @@
+//**************************************************************************//
+//                                                                          //
+//                                  SCaml                                   //
+//                                                                          //
+//   Hadrien Lagier (wer)                                                   //
+//   Claude (Anthropic), co-author                                          //
+//                                                                          //
+//   Copyright (c) 2026 wer                                                 //
+//                                                                          //
+//   This file is distributed under the terms of the MIT License,           //
+//   see the file LICENSE at the root of the project.                       //
+//                                                                          //
+//**************************************************************************//
+
+// Images, as `(int, int, int) array array`: `img[y][x]` is the pixel of
+// row `y` (from the top) and column `x`, `(r, g, b)` with each in 0..255.
+// Read and written by stb_image / stb_image_write (`opam install stb_image
+// stb_image_write`), which the `#package`s below link in.
+
+#package "stb_image"
+#package "stb_image_write"
+
+// The pixel at `i` (its first byte) of an RGB buffer.
+fn rgb_at data i {
+  (Bigarray.Array1.get data i, Bigarray.Array1.get data (i + 1), Bigarray.Array1.get data (i + 2))
+}
+
+// `~/...` as the shell reads it: in the home directory ($HOME). A program
+// gets the path as written, `~` included.
+fn expand_home path {
+  if path == "~" || String.starts_with ~prefix="~/" path then
+    match Sys.getenv_opt "HOME" {
+      | Some home -> home + String.sub path 1 (String.length path - 1)
+      | None -> path
+    }
+  else path
+}
+
+// A channel, brought back into 0..255.
+fn clamp_channel v { if v < 0 then 0 else if v > 255 then 255 else v }
+
+// The image at `path` (JPEG, PNG, BMP, GIF, TGA, PSD, HDR, PIC, PNM), in
+// RGB whatever its own channels (grey repeated, alpha dropped).
+fn read_image path {
+  let path = expand_home path;
+  if not (Sys.file_exists path) then failwith ("read_image: no such file " + path);
+  match Stb_image.load ~channels=3 path {
+    | Ok img -> {
+      let w = Stb_image.width img;
+      let h = Stb_image.height img;
+      let data = Stb_image.data img;
+      Array.init h (^y -> Array.init w (^x -> rgb_at data (3 * (y * w + x))))
+    }
+    | Error _ -> failwith ("read_image: not an image stb_image can read: " + path)
+  }
+}
+
+// Writes `img` to `path`, in the format of its extension: `.png`, `.bmp`
+// or `.tga`. Each channel is clamped to 0..255; every row must be as long
+// as the first.
+fn to_image path img {
+  let path = expand_home path;
+  let h = Array.length img;
+  let w = if h == 0 then 0 else Array.length img[0];
+  if h == 0 || w == 0 then failwith ("to_image: an empty image, for " + path);
+  let data = Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout (3 * w * h);
+  for (0..h) (^y -> {
+    if Array.length img[y] != w then
+      failwith (f"to_image: row {} is {} pixels long, the first {}" y (Array.length img[y]) w);
+    for (0..w) (^x -> {
+      let (r, g, b) = img[y][x];
+      let i = 3 * (y * w + x);
+      Bigarray.Array1.set data i (clamp_channel r);
+      Bigarray.Array1.set data (i + 1) (clamp_channel g);
+      Bigarray.Array1.set data (i + 2) (clamp_channel b)
+    })
+  });
+  match String.lowercase_ascii (Filename.extension path) {
+    | ".png" -> Stb_image_write.png path ~w=w ~h=h ~c=3 data
+    | ".bmp" -> Stb_image_write.bmp path ~w=w ~h=h ~c=3 data
+    | ".tga" -> Stb_image_write.tga path ~w=w ~h=h ~c=3 data
+    | ext -> failwith (f"to_image: can't write a `{}` image ({}): use .png, .bmp or .tga" ext path)
+  }
+}

@@ -1,0 +1,11 @@
+// scamlc: -package compiler-libs.common
+// `-package`: an OCaml library installed with opam (here the compiler's
+// own, always there), its modules used as the stdlib's are.
+
+fn main () {
+  let (k, v) = Misc.cut_at "name=scaml" '=';
+  println k;
+  println v;
+  println (Misc.ordinal_suffix 2);
+  println (Misc.split_path_contents ~sep=':' "a:b:c")
+}

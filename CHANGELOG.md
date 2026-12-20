@@ -64,6 +64,11 @@ syntax and the standard library may still change between minor versions.
 
 ### Standard library
 
+- Images in `stdlib/image.scaml` (with stb_image: `opam install stb_image
+  stb_image_write`): `read_image path` reads a JPEG, PNG, BMP, GIF, TGA...
+  as an `(int, int, int) array array` (`img[y][x]` is `(r, g, b)`, each
+  in 0..255), `to_image path img` writes one as PNG, BMP or TGA, by the
+  extension. A path may start with `~/`, as in the shell.
 - Priority queue in `stdlib/qs.scaml`: `make_pqueue cmp` (a binary heap,
   `cmp` like `compare`: negative comes out first; `(^a b -> compare b a)`
   for the largest first), `pqueue_of_list cmp l`, `x :< pq`, `pop`, `top`,
@@ -149,6 +154,13 @@ syntax and the standard library may still change between minor versions.
 
 ### Compiler
 
+- `-package <pkg>` (repeatable, or `a,b`): an OCaml library installed with
+  opam, as for `ocamlfind`; its modules are known to the typechecker and it
+  is linked in: `scamlc data.scaml -package yojson`, then
+  `Yojson.Safe.from_string s`. An unknown module (`Unbound module Yojson`)
+  is reported where it's written, with a hint about `-package`.
+  `#package "yojson"` in a file does the same, so that a `#use` of it is
+  enough.
 - `-o <file>` names the executable (`scamlc hello.scaml -o hello`), instead
   of `<source>.exe`.
 - Comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`) are the trait

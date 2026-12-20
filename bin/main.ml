@@ -2564,6 +2564,16 @@ let method_traits : (string, string) Hashtbl.t = Hashtbl.create 64
 
 let report_type_error exn =
   match exn with
+  (* A module of an OCaml library the program uses, without `-package`. *)
+  | Env.Error (Lookup_error (_, _, Unbound_module (Lident name)))
+    when (match Location.error_of_exn exn with Some (`Ok _) -> true | _ -> false) ->
+    let report = match Location.error_of_exn exn with Some (`Ok r) -> r | _ -> assert false in
+    let sub =
+      [ Location.msg
+          "Hint: if `%s` comes from an OCaml library, pass its package to scamlc: `scamlc -package <pkg> ...` (`ocamlfind list` lists them)"
+          name ]
+    in
+    Location.print_report Format.err_formatter { report with sub = report.sub @ sub }
   (* A trait method still unresolved where nothing recorded why: the types
      it's called on were never known (`ref (^x -> x + 1)`, never used) *)
   | Env.Error (Lookup_error (loc, _, Unbound_value (Lident name, _)))
@@ -4040,8 +4050,29 @@ let derive_showable ~(known : Parsetree.structure) (structure : Parsetree.struct
     structure
 
 let usage () =
-  Printf.eprintf "Usage: %s [-o <file>] [--tokens] [--verbose|-v] [--keep|-k] [--check-stdlib] <file.scaml>\n       %s --version\n" Sys.argv.(0) Sys.argv.(0);
+  Printf.eprintf "Usage: %s [-o <file>] [-package <pkg>]... [--tokens] [--verbose|-v] [--keep|-k] [--check-stdlib] <file.scaml>\n       %s --version\n" Sys.argv.(0) Sys.argv.(0);
   exit 1
+
+(* The directories of findlib packages and of everything they depend on,
+   for the typechecker to find their .cmi: `ocamlfind query -r`. Exits on
+   a package that isn't installed. *)
+let package_dirs packages =
+  let out = Filename.temp_file "scaml" ".dirs" in
+  let query p =
+    let cmd =
+      Printf.sprintf "ocamlfind query -r -format %%d %s > %s 2> %s"
+        (Filename.quote p) (Filename.quote out) (Filename.quote Filename.null)
+    in
+    if Sys.command cmd <> 0 then begin
+      Sys.remove out;
+      Printf.eprintf "scamlc: -package %s: no such package (`ocamlfind list` lists those installed; `opam install` adds one)\n" p;
+      exit 1
+    end;
+    String.split_on_char '\n' (read_file out) |> List.filter (( <> ) "")
+  in
+  let dirs = List.concat_map query packages in
+  Sys.remove out;
+  List.sort_uniq compare dirs
 
 let () =
   let args = List.tl (Array.to_list Sys.argv) in
@@ -4051,14 +4082,21 @@ let () =
   end;
   (* `-o <file>`: the executable's name (`<source>.exe` by default), taken
      out of the arguments before looking for the source file. *)
-  let output, args =
-    let rec go out acc = function
-      | [] -> (out, List.rev acc)
-      | "-o" :: f :: rest when out = None && f <> "" && f.[0] <> '-' -> go (Some f) acc rest
+  (* `-package <pkg>` (repeatable, or `a,b`): a findlib package the
+     program uses, as for `ocamlfind ocamlopt -package`; its modules are
+     then known to the typechecker and it is linked in. *)
+  let output, packages, args =
+    let rec go out pkgs acc = function
+      | [] -> (out, List.rev pkgs, List.rev acc)
+      | "-o" :: f :: rest when out = None && f <> "" && f.[0] <> '-' -> go (Some f) pkgs acc rest
       | "-o" :: _ -> usage ()
-      | a :: rest -> go out (a :: acc) rest
+      | ("-package" | "--package") :: p :: rest when p <> "" && p.[0] <> '-' ->
+        let ps = String.split_on_char ',' p |> List.map String.trim |> List.filter (( <> ) "") in
+        go out (List.rev_append ps pkgs) acc rest
+      | ("-package" | "--package") :: _ -> usage ()
+      | a :: rest -> go out pkgs (a :: acc) rest
     in
-    go None [] args
+    go None [] [] args
   in
   let verbose = List.mem "--verbose" args || List.mem "-v" args in
   let tokens_mode = List.mem "--tokens" args in
@@ -4156,7 +4194,9 @@ let () =
           | _ -> item)
         user_structure
     in
-    Clflags.include_dirs := "+str" :: "+unix" :: !Clflags.include_dirs;
+    (* `-package`'s, then `#package`'s of the files parsed. *)
+    let packages = List.fold_left (fun acc p -> if List.mem p acc then acc else acc @ [ p ]) [] (packages @ !SCaml.Embedded.packages) in
+    Clflags.include_dirs := "+str" :: "+unix" :: package_dirs packages @ !Clflags.include_dirs;
     Compmisc.init_path ();
     (* "unreachable case": only ever about [never_type_name], the empty type
        a call like `f None` is cloned with when nothing fixes the option's
@@ -4365,7 +4405,8 @@ let () =
     close_out oc;
 
     let cmd =
-      Printf.sprintf "ocamlfind ocamlopt -package str,unix -linkpkg -w -56 %s -o %s"
+      Printf.sprintf "ocamlfind ocamlopt -package %s -linkpkg -w -56 %s -o %s"
+        (Filename.quote (String.concat "," ("str" :: "unix" :: packages)))
         (Filename.quote ml_file) (Filename.quote exe_file)
     in
     let status = Sys.command cmd in

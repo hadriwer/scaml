@@ -36,6 +36,8 @@ git checkout v0.2.0
 
 - OCaml 5.5
 - dune, Menhir, ocamlfind
+- stb_image and stb_image_write, only for `stdlib/image.scaml` (and its
+  test)
 
 ## Usage
 
@@ -70,6 +72,36 @@ otherwise: `scamlc hello.scaml -o hello`. Use `--keep` (`-k`) to keep the
 generated OCaml source and intermediate files.
 Only the parts of the stdlib the program uses are type-checked; use
 `--check-stdlib` to type-check all of it (e.g. after editing the stdlib).
+
+### OCaml libraries
+
+A program can use any OCaml library installed with opam: name its findlib
+package with `-package` (repeatable, or `a,b`), as for `ocamlfind`, and call
+its modules by their full name.
+
+```bash
+opam install yojson
+scamlc data.scaml -package yojson
+```
+
+```rust
+fn main () {
+  let j = Yojson.Safe.from_string "{\"n\": 3}";
+  println (Yojson.Safe.to_string j)
+}
+```
+
+A file can also name its packages itself, with `#package "yojson"`: a
+`#use` of it is then enough, without `-package`. That's how
+[`stdlib/image.scaml`](stdlib/image.scaml) reads and writes images
+(`read_image path`, `to_image path img`, an `(int, int, int) array array`
+of RGB pixels) with stb_image, after `opam install stb_image
+stb_image_write`.
+
+`ocamlfind list` lists the packages installed. Only what SCaml can write is
+usable: functions (labelled and optional arguments included), their types,
+records, variants and exceptions. Polymorphic variants (`` `Foo ``),
+objects, functor application (`Map.Make`), `let*` and PPX are not.
 
 ## Tests
 

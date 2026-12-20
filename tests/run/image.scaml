@@ -1,0 +1,17 @@
+#use "stdlib/image.scaml"
+// read_image / to_image (stdlib/image.scaml, which needs stb_image and
+// stb_image_write): a gradient written as PNG, then read back.
+
+fn main () {
+  let img = Array.init 4 (^y -> Array.init 6 (^x -> (x * 50, y * 80, 255 - x * 40)));
+  to_image "gradient.png" img;
+  let back = read_image "gradient.png";
+  println (Array.length back, Array.length back[0]);
+  println back[3][5];
+  println (back == img);
+  // Out of 0..255: clamped.
+  to_image "clamped.bmp" [| [| (-10, 300, 128) |] |];
+  println (read_image "clamped.bmp");
+  (try to_image "x.jpg" img with { Failure m -> println m });
+  (try ignore (read_image "missing.png") with { Failure m -> println m })
+}
