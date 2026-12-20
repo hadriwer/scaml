@@ -504,6 +504,27 @@ true
  9  16  25
 36  49  64
 
+3  4  5
+6  7  8
+
+(2, 3)
+6  7  8
+0  1  2
+
+None
+12  13
+22  23
+
+(2, 2)
+(4, 1)
+99
+99
+20
+
+[| [| 2; 3 |]; [| 5; 6 |] |]
+(0, 0, 0)  (0, 1, 1)
+(1, 0, 1)  (1, 1, 2)
+
 === run/module_types.scaml
 2
 2
@@ -838,7 +859,7 @@ exit 1
 === errors/trait_override_warning.scaml
 File "errors/trait_override_warning.scaml", line 3, characters 0-18:
 Warning trait-override: `len` is a method of trait `sizable`: this definition hides it (here, `len` is this one)
-File "stdlib/core.scaml", lines 622-624, characters 0-1:
+File "stdlib/core.scaml", lines 635-637, characters 0-1:
   the trait is here
 
 File "errors/trait_override_warning.scaml", line 5, characters 19-33:

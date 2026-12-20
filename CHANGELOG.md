@@ -64,6 +64,14 @@ syntax and the standard library may still change between minor versions.
 
 ### Standard library
 
+- `m[r]` on a matrix with a range: the matrix of those rows, as `a[r]` for
+  an array (`m[1..3]`, `m[(4..=0) - 2]`); `m[r]?` gives `None` out of it.
+- Blocks of a matrix: `m[0..2, 1..3]` (rows 0, 1, columns 1, 2) is a
+  matrix, `m[0..n, j]` column `j` as an n x 1 one, and `m[0..2, j] = v`
+  sets those cells, as for an `a array array`. (`m[0..2][1..3]` slices the
+  rows twice, as for arrays.)
+- `println m` for a matrix of any element `print` can show (tuples,
+  records...), not only those with a `to_string`.
 - Images in `stdlib/image.scaml` (with stb_image: `opam install stb_image
   stb_image_write`): `read_image path` reads a JPEG, PNG, BMP, GIF, TGA...
   as an `(int, int, int) array array` (`img[y][x]` is `(r, g, b)`, each

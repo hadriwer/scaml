@@ -70,6 +70,27 @@ loop. A range reaching past the end of the string or the array is an
 error at run time (`Invalid_argument`), and a step of `0` gives an empty
 slice.
 
+In two dimensions, one range per dimension, separated by a comma: `m[0..2,
+1..3]` is the block of rows 0 and 1, columns 1 and 2. `m[0..2][1..3]` is
+something else: rows 1 and 2 of `m[0..2]`, a slice of a slice, along the
+same dimension each time. An index after a range is taken in each of its
+rows: `m[0..n, j]` is column `j`.
+
+```rust
+#use "stdlib/matrix.scaml"
+
+fn main () {
+    let a = [| [| 1; 2; 3 |]; [| 4; 5; 6 |]; [| 7; 8; 9 |] |];
+    println a[0..2, 1..3];      // [| [| 2; 3 |]; [| 5; 6 |] |]
+    println a[0..3, 0];         // [| 1; 4; 7 |]
+
+    let m = to_matrix a;
+    println m[0..2, 1..3];      // a 2 x 2 matrix
+    println m[0..3, 0].shape;   // (3, 1): a column, as a matrix
+    m[0..2, 0] = 0;             // sets m[0][0] and m[1][0]
+}
+```
+
 ## Looping with `iter`
 
 `iter f c` calls `f` on every element of `c`, in order:

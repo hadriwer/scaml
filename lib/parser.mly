@@ -287,7 +287,8 @@ let rec is_range_expr (e : expression) =
 
 (* `m[i, j]` is `m[i][j]`, except after a range written in the brackets:
    `m[0..n, j]` takes `[j]` of each row of `m[0..n]` (a column), so the
-   indices after it go through `Array.map`. *)
+   indices after it go through `scaml_map_rows` (trait `row_sliceable` of
+   stdlib/core.scaml: `Array.map` for an array, a matrix for a matrix). *)
 (* The generated nodes get zero-width locations at the range's bounds: no
    real expression has one, so they can't collide with the overloads
    bin/main.ml records by location. *)
@@ -300,7 +301,7 @@ let rec mkget_indices loc arr = function
   | i :: (_ :: _ as rest) when is_range_expr i ->
     let name, row = row_var i in
     let f = mkfun loc (Ast_helper.Pat.var ~loc:Location.none (Location.mkloc name Location.none)) (mkget_indices loc row rest) in
-    Ast_helper.Exp.apply ~loc:(point i.pexp_loc.loc_start) (mkqident (point i.pexp_loc.loc_start) "Array.map") [ (Nolabel, f); (Nolabel, mkget loc arr i) ]
+    Ast_helper.Exp.apply ~loc:(point i.pexp_loc.loc_start) (mkident (point i.pexp_loc.loc_start) "scaml_map_rows") [ (Nolabel, mkget loc arr i); (Nolabel, f) ]
   | i :: rest -> mkget_indices loc (mkget loc arr i) rest
 
 (* `t[i] = v` -> `[]=` t i v (`t[i] += v` -> `[]+=` t i v, see [op]); with several indices, like reading
@@ -313,7 +314,7 @@ let mkassign ?(op = "[]=") loc arr (index : expression) index_start v =
     | i :: rest when is_range_expr i ->
       let name, row = row_var i in
       let f = mkfun loc (Ast_helper.Pat.var ~loc:Location.none (Location.mkloc name Location.none)) (go row rest) in
-      Ast_helper.Exp.apply ~loc:(point i.pexp_loc.loc_start) (mkqident (point i.pexp_loc.loc_start) "Array.iter") [ (Nolabel, f); (Nolabel, mkget loc arr i) ]
+      Ast_helper.Exp.apply ~loc:(point i.pexp_loc.loc_start) (mkident (point i.pexp_loc.loc_start) "scaml_iter_rows") [ (Nolabel, mkget loc arr i); (Nolabel, f) ]
     | i :: rest -> go (mkget loc arr i) rest
     | [] -> assert false
   in

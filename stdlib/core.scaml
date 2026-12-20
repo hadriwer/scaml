@@ -22,6 +22,19 @@ trait indexable {
     op []? of a -> b -> c
 }
 
+// `m[0..n, j]` reads `[j]` of each row of `m[0..n]`, and `m[0..n, j] = v`
+// sets it: the parser goes through the rows of `m[0..n]` with these,
+// `scaml_map_rows rows f` and `scaml_iter_rows rows f`.
+trait row_sliceable {
+    fn scaml_map_rows of a -> b -> c
+    fn scaml_iter_rows of a -> b -> unit
+}
+
+impl row_sliceable of array, _ {
+    fn scaml_map_rows a f { Array.map f a }
+    fn scaml_iter_rows a f { Array.iter f a }
+}
+
 impl indexable of array, int {
     op [] { Array.get }
     op []= { Array.set }

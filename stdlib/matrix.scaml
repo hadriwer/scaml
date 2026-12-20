@@ -75,6 +75,24 @@ impl indexable of matrix, int {
     op []? m i { m.arr[i]? }
 }
 
+// `m[0..2, 1..3]`: a block, here rows 0 and 1, columns 1 and 2, as a
+// matrix. A column is a block too: `m[0..n, j..j + 1]`.
+impl row_sliceable of matrix, _ {
+    fn scaml_map_rows m f { to_matrix (Array.map f m.arr) }
+    fn scaml_iter_rows m f { Array.iter f m.arr }
+}
+
+// `m[1..3]`: the matrix of those rows (as `a[1..3]` for an array), with
+// any range: `m[(4..=0) - 2]`, rows 4, 2, 0.
+impl indexable of matrix, range {
+    op [] m r {
+        let rows = m.arr[r];
+        let (_, cols) = m.shape;
+        { arr = rows; shape = (Array.length rows, cols) }
+    }
+    op []? m r { try Some m[r] with {| Invalid_argument _ -> None }}
+}
+
 impl iterable of matrix {
     fn iter f m { Array.iter (^row -> Array.iter f row) m.arr }
     fn iteri f m {
@@ -143,7 +161,7 @@ impl arithm of float, matrix {
 
 impl showable of matrix {
     fn print m {
-        let strs = Array.map (^row -> Array.map (^x -> to_string x) row) m.arr;
+        let strs = Array.map (^row -> Array.map (^x -> sprint x) row) m.arr;
         let (_, cols) = m.shape;
         // one width per column, so a wide cell doesn't stretch the others
         let widths = Array.make cols 0;

@@ -11,4 +11,20 @@ fn main () {
     println m[1, 2];
     print_shape (init_matrix 2 4 (^i j -> 0));
     println (map (^x -> x * x) m);
+    // rows by a range: a matrix
+    let r = m[1..3];
+    println r;
+    println r.shape;
+    println m[(2..=0) - 2];
+    println m[5..7]?;
+    // blocks: one range per dimension
+    let b = init_matrix 4 5 (^i j -> 10 * i + j);
+    println b[1..3, 2..4];
+    println b[1..3, 2..4].shape;
+    println b[0..4, 1].shape;
+    b[0..2, 0] = 99;
+    println b[0..3, 0..1];
+    println [| [| 1; 2; 3 |]; [| 4; 5; 6 |] |][0..2, 1..3];
+    // any showable element, tuples included
+    println (init_matrix 2 2 (^i j -> (i, j, i + j)));
 }
