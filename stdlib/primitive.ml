@@ -107,6 +107,12 @@ let scaml_time what f =
   Stdlib.Printf.eprintf "time for computing %s : %s\n%!" what shown;
   v
 
+(* BOOLEAN: a direct call to one of these is compiled to the native `&&`,
+   `||` (bin/main.ml, [rewrite_dispatch]), these are what's left when the
+   operator isn't resolved, and the types they give it. *)
+let scaml_and = ( && )
+let scaml_or = ( || )
+let scaml_not = not
 (* Comparable *)
 let scaml_compare = compare
 let scaml_lt = (<)

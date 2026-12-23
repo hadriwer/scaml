@@ -1,0 +1,93 @@
+// stdlib/sat.scaml: formulas, clauses, and the CDCL solver checked against
+// brute force and on pigeonholes.
+#use "stdlib/sat.scaml"
+
+// a fixed generator, so that the output never changes
+let seed = ref 12345;
+fn random n {
+  seed = (*seed * 1103515245 + 12345) % 2147483648;
+  (*seed / 65536) % n
+}
+
+fn random_cnf nvars nclauses {
+  cnf_of_clauses nvars (List.init nclauses (^_ ->
+    List.init (1 + random 3) (^_ -> {
+      let v = 1 + random nvars;
+      if random 2 == 0 then v else -v
+    })))
+}
+
+fn brute p {
+  exists (^bits ->
+    count_unsatisfied p (Array.init (p.nvars + 1) (^v -> v > 0 && (bits >! (v - 1)) &! 1 == 1)) == 0
+  ) (0..(1 <! p.nvars))
+}
+
+fn random_formula depth {
+  if depth == 0 then {
+    let names = [| "a"; "b"; "c"; "d" |];
+    atom names[random 4]
+  } else {
+    let x = random_formula (depth - 1);
+    let y = random_formula (depth - 1);
+    match random 6 {
+    | 0 -> x && y
+    | 1 -> x || y
+    | 2 -> not x
+    | 3 -> xor x y
+    | 4 -> iff x y
+    | _ -> implies x (y || Bottom)
+    }
+  }
+}
+
+fn brute_formula f {
+  let names = atoms f;
+  exists (^bits -> holds (List.mapi (^i name -> (name, (bits >! i) &! 1 == 1)) names) f) (0..(1 <! len names))
+}
+
+// `n + 1` pigeons in `n` holes: unsatisfiable
+fn pigeons n m {
+  fn at i j { atom (f"p{}_{}" i j) }
+  conj (
+    List.init m (^i -> disj (List.init n (^j -> at i j)))
+    @ List.init n (^j -> at_most_one (List.init m (^i -> at i j)))
+  )
+}
+
+fn main () {
+  let a = atom "a";
+  let b = atom "b";
+  println (a && not (b || a) || b);
+  println (sat (a && not b));
+  println (sat (a && not a));
+  println (sat Top);
+  println (sat Bottom);
+  println (tautology (a || not a));
+  println (equivalent (not (a && b)) (not a || not b));
+  println (equivalent a b);
+
+  let wrong = fold_left (^n _ -> {
+    let p = random_cnf (1 + random 8) (random 40);
+    match sat_cnf p {
+    | Some m -> if count_unsatisfied p m == 0 then n else n + 1
+    | None -> if brute p then n + 1 else n
+    }
+  }) 0 (0..3000);
+  println (f"wrong on clauses: {}" wrong);
+
+  let wrong = fold_left (^n _ -> {
+    let f = random_formula 3;
+    match sat f {
+    | Sat model -> if holds model f then n else n + 1
+    | Unsat -> if brute_formula f then n + 1 else n
+    }
+  }) 0 (0..500);
+  println (f"wrong on formulas: {}" wrong);
+
+  println (sat (pigeons 6 7));
+  match sat (pigeons 7 7) {
+  | Sat model -> println (List.length (List.filter snd model))
+  | Unsat -> println "Unsat"
+  }
+}

@@ -225,6 +225,37 @@ impl comparable of _, _ {
     op != { scaml_neq }
 }
 
+// `&&`, `||`: on two bools, OCaml's, which only evaluate their right side
+// if needed. An impl of the program's own can give them another meaning (a
+// formula, a condition); both its sides are then evaluated, as for any
+// function.
+trait boolean {
+    op && of a -> b -> c
+    op || of a -> b -> c
+}
+
+impl boolean of bool, bool {
+    op && { scaml_and }
+    op || { scaml_or }
+}
+
+// when nothing tells the types: bools
+impl boolean of _, _ {
+    op && { scaml_and }
+    op || { scaml_or }
+}
+
+// `not x`, the negation: OCaml's on a bool, or what an impl of the
+// program's own says (`impl negation of formula`).
+trait negation {
+    type a
+    fn not of a -> a
+}
+
+impl negation of bool {
+    fn not { scaml_not }
+}
+
 trait bitwise {
     op &! of a -> b -> c
     op |! of a -> b -> c

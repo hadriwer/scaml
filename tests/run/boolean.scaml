@@ -1,0 +1,48 @@
+// `&&`, `||`, `not`: native on bools (the right side only evaluated if needed),
+// and overloadable on the program's own types.
+type formula {
+  | V of string
+  | And of formula, formula
+  | Or of formula, formula
+  | Not of formula
+}
+
+impl boolean of formula, formula {
+  op && a b { And (a, b) }
+  op || a b { Or (a, b) }
+}
+
+impl negation of formula {
+  fn not f { Not f }
+}
+
+fn loud name v { println name; v }
+
+// used on both: one version per type
+fn negate a { not a }
+
+// types told by nothing: bools
+fn both a b { a && b }
+
+fn main () {
+  println (V "a" && V "b" || V "c");
+  println (false && loud "not printed" true);
+  println (true || loud "not printed" true);
+  println (true && loud "printed" false);
+  let t = [| 1; 2 |];
+  let i = 2;
+  println (i < len t && t[i] > 0);
+  println (both true false);
+  println (fold_left (&&) true [ true; true ]);
+  println (map2 (||) [ true; false ] [ false; false ]);
+  let chain = true && true && true && true && true && true && true && true && true && false;
+  println chain;
+  println (not (V "a") && not (V "b" || V "c"));
+  println (not true);
+  println (map not [ true; false ]);
+  println (map not [ V "a" ]);
+  let neg = ^x -> not x;
+  println (neg false);
+  println (negate (V "d"));
+  println (negate true);
+}

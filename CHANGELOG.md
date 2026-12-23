@@ -7,6 +7,12 @@ syntax and the standard library may still change between minor versions.
 
 ### Language
 
+- `&&` and `||` are the methods of a trait, `boolean`, and can be
+  overloaded like any operator (`impl boolean of formula, formula`). On
+  bools they are still OCaml's, which only evaluate their right side if
+  needed; an overload evaluates both.
+- `not` is the method of a trait, `negation`, so a type of the program can
+  define it (`impl negation of formula`).
 - Formats: `f"{} == {}"` is a function of one argument per `{}`, giving
   the string with each shown by `showable` whatever its type: `println
   (f"{} == {}" 1 2)`, `1 |> f"x = {}" |> println`, `map (f"[{}]") l`,
@@ -84,6 +90,13 @@ syntax and the standard library may still change between minor versions.
   printed as `PQueue [ 1; 2; 4 ]`.
 - `fold_right` on a `Queue` or a `Stack` builds one list instead of two
   (no more `List.rev`): twice as fast (0.55 s → 0.25 s over 10⁷ elements).
+- `stdlib/sat.scaml` (`#use "stdlib/sat.scaml"`): boolean
+  satisfiability, formulas written with `atom "a"`, `&&`, `||`, `not`
+  (and `implies`, `iff`, `xor`, `conj`, `disj`, `at_most_one`,
+  `exactly_one`). `sat f` gives `Sat [ ("a", true); .. ]` or `Unsat`,
+  `tautology`, `equivalent`; `to_cnf` (Tseitin) and `sat_cnf` (CDCL) work
+  on DIMACS-style clauses, with `count_unsatisfied` and `holds` to judge an
+  assignment.
 - `stdlib/linear.scaml` (`#use "stdlib/linear.scaml"`): linear
   expressions and equations, written as in maths with `var "x"`, `+`, `-`,
   `*` and `/` by a number, and the comparisons for relations (an impl of

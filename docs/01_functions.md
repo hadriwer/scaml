@@ -157,6 +157,36 @@ An operator's precedence comes from its first character, as in OCaml. `|+|`
 starts with `|`, so it binds like a comparison, while an operator starting
 with `*` binds like a multiplication.
 
+### Boolean operators
+
+`&&` and `||` are the methods of the trait `boolean`, and the function `not`
+that of the trait `negation` (there is no prefix `!`). On bools, the right
+side is only evaluated if needed (`i < len t && t[i] > 0`). A type of yours
+can give them another meaning, and then both sides are evaluated:
+
+```rust
+type formula {
+    | V of string
+    | And of formula, formula
+    | Or of formula, formula
+    | Not of formula
+}
+
+impl boolean of formula, formula {
+    op && a b { And (a, b) }
+    op || a b { Or (a, b) }
+}
+
+impl negation of formula {
+    fn not a { Not a }
+}
+
+fn main () {
+    println (V "a" && V "b" || V "c");    // Or (And (V "a", V "b"), V "c")
+    println (not (V "a"));                // Not (V "a")
+}
+```
+
 ### Bitwise operators
 
 On ints, the standard library has the bitwise operators, written with three

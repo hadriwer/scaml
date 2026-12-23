@@ -1095,6 +1095,10 @@ let deferred_count = ref 0
    those can have something new to rewrite. *)
 let harvest_walked : (string * int * int) list ref = ref []
 
+(* Whether the program has a `negation` impl besides the one on bools:
+   without any, `not` is OCaml's, whatever is known of its argument. *)
+let overloaded_not = ref false
+
 (* Walks the probed Typedtree looking for `Texp_apply` whose function is
    directly a trait method name (e.g. `+ a b`, `print x`, or the innermost
    application in a curried multi-arg call). For each one found, reads the
@@ -1464,7 +1468,26 @@ let harvest_dispatch ?(cache = false)
             (fun (tys, _) -> List.exists2 (fun ty h -> h = `Unknown && not (is_wildcard ty)) tys heads)
             candidates
         in
-        if must_wait then None
+        (* `&&`, `||` had one meaning before they were a trait: as long as
+           only one impl agrees with what's known, that's the one, so that a
+           program overloading neither is typed as before. With several, and
+           nothing ever telling them apart, bools. *)
+        let boolean =
+          match Hashtbl.find_opt SCaml.Op_names.symbol_of_fn name with
+          | Some ("&&" | "||") ->
+            let agrees (tys, _) =
+              not (List.for_all is_wildcard tys)
+              && List.for_all2 (fun ty h -> is_wildcard ty || h = `Unknown || h = `Named ty) tys heads
+            in
+            (match List.filter agrees candidates with
+             | [ (_, fname) ] -> Some (Overload fname)
+             | several when !default_free_type_vars && must_wait ->
+               List.find_map (fun (tys, fname) -> if tys = [ "bool"; "bool" ] then Some (Overload fname) else None) several
+             | _ -> None)
+          | _ -> None
+        in
+        if boolean <> None then boolean
+        else if must_wait then None
         else
           let matches (tys, _) =
             List.for_all2 (fun ty h -> is_wildcard ty || h = `Named ty) tys heads
@@ -1480,6 +1503,15 @@ let harvest_dispatch ?(cache = false)
             let shown = List.map (function `Named n -> n | `Unnamed t -> t | `Unknown -> "_") heads in
             overload_misses := (loc, trait_name, name, shown) :: !overload_misses;
             None
+  in
+  (* `not`, when it is OCaml's: a bool argument, or one nothing tells apart
+     from a bool (no other impl, or none left to wait for). *)
+  let native_not env ty =
+    let ty = strip_tpoly ty in
+    match head_type_name env ty, Types.get_desc (Ctype.expand_head env ty) with
+    | Some "bool", _ -> true
+    | _, Tvar _ -> not !overloaded_not || defaultable (Ctype.expand_head env ty)
+    | _ -> false
   in
   let expr (iter : Tast_iterator.iterator) (e : Typedtree.expression) =
     dispatch_loc := e.exp_loc;
@@ -1505,6 +1537,9 @@ let harvest_dispatch ?(cache = false)
              when !absurd_free_type_vars
                   && List.exists (fun (a : Typedtree.expression) -> is_empty_type a.exp_env a.exp_type) all_args ->
              record_entry (loc_key head.exp_loc) (Absurd (List.length all_args))
+           | Some "negation", Some _
+             when name = "not" && (match all_args with a :: _ -> native_not a.exp_env a.exp_type | [] -> false) ->
+             record_entry (loc_key head.exp_loc) (Plain "Stdlib")
            | Some _, Some _ when Hashtbl.mem overloads name ->
              let arg_tys = List.map (fun (a : Typedtree.expression) -> (a.exp_env, a.exp_type)) all_args in
              (match resolve_overload head.exp_loc name arg_tys with
@@ -1847,6 +1882,9 @@ let harvest_dispatch ?(cache = false)
           in
           let arg_tys = param_tys arity e.exp_type in
           (match Hashtbl.find_opt ctor_methods name with
+           | _ when name = "not" && trait_name = "negation"
+                    && (match arg_tys with (env, ty) :: _ -> native_not env ty | [] -> false) ->
+             record_entry (loc_key e.exp_loc) (Plain "Stdlib")
            | _ when Hashtbl.mem overloads name ->
              (match resolve_overload e.exp_loc name arg_tys with
               | Some t -> record_entry (loc_key e.exp_loc) t
@@ -2177,6 +2215,35 @@ let rec mod_of_dict ~nested loc (Dict (name, args)) =
       (Ast_helper.Mod.ident ~loc (Location.mkloc (Longident.Lident name) loc))
       args
 
+(* The overloads of `&&`, `||` standing for OCaml's own (stdlib/core.scaml's
+   `boolean` on two bools, and on unknown types), minus those the program
+   defines again. A use of one is written back as [Stdlib.(&&)]: a primitive,
+   so that its right side is only evaluated if needed, which a call to a
+   function bound to it wouldn't do. *)
+let native_booleans : (string, string) Hashtbl.t = Hashtbl.create 4
+
+let collect_native_booleans (structure : Parsetree.structure) =
+  overloaded_not :=
+    List.exists
+      (fun (item : Parsetree.structure_item) ->
+        match item.pstr_desc with
+        | Pstr_module { pmb_name = { txt = Some m; _ }; _ } ->
+          String.starts_with ~prefix:"Negation__" m && m <> "Negation__bool"
+        | _ -> false)
+      structure;
+  Hashtbl.reset native_booleans;
+  let w = SCaml.Type_name.wildcard in
+  let defined = Hashtbl.fold (fun _ (_, fname) acc -> fname :: acc) (collect_overloads structure) [] in
+  Hashtbl.iter
+    (fun fn symbol ->
+      if symbol = "&&" || symbol = "||" then
+        List.iter
+          (fun ty ->
+            let fname = String.concat "__" [ fn; "ovl"; ty; ty ] in
+            if List.length (List.filter (( = ) fname) defined) = 1 then Hashtbl.replace native_booleans fname symbol)
+          [ "bool"; w ])
+    SCaml.Op_names.symbol_of_fn
+
 (* [only]: the items (by location) that can have something to rewrite,
    the others are kept as they are (the very same values). *)
 let rewrite_dispatch ?only (table : (string * int * int, dispatch_target) Hashtbl.t) (structure : Parsetree.structure) =
@@ -2199,7 +2266,13 @@ let rewrite_dispatch ?only (table : (string * int * int, dispatch_target) Hashtb
        | Some (ViaDictParam (dict_mod, method_name)) ->
          let qualified = Option.get (Longident.unflatten [ dict_mod; method_name ]) in
          { e with pexp_desc = Pexp_ident (Location.mkloc qualified e.pexp_loc) }
-       | Some (Overload fname) -> { e with pexp_desc = Pexp_ident (Location.mkloc (Longident.Lident fname) e.pexp_loc) }
+       | Some (Overload fname) ->
+         let lid =
+           match Hashtbl.find_opt native_booleans fname with
+           | Some symbol -> Longident.Ldot (Location.mknoloc (Longident.Lident "Stdlib"), Location.mknoloc symbol)
+           | None -> Longident.Lident fname
+         in
+         { e with pexp_desc = Pexp_ident (Location.mkloc lid e.pexp_loc) }
        | Some (Refine mod_name) ->
          (match refined_type mod_name name with
           | Some ty -> Ast_helper.Exp.constraint_ ~loc:{ e.pexp_loc with loc_ghost = true } e ty
@@ -4228,6 +4301,7 @@ let () =
         List.iter (fun (n, t, _, _) -> Hashtbl.replace method_traits n t) trait_methods;
         let ctor_methods = collect_ctor_methods user_structure in
         let overloads = collect_overloads user_structure in
+        collect_native_booleans user_structure;
         (* Each round's rewrite gives the next probe real types for what it
            just dispatched (e.g. `map f m`'s result, an `int array` only
            once `map` is `Mappable__array.map`), which can unlock calls

@@ -1,0 +1,420 @@
+//**************************************************************************//
+//                                                                          //
+//                                  SCaml                                   //
+//                                                                          //
+//   Hadrien Lagier (wer)                                                   //
+//   Claude (Anthropic), co-author                                          //
+//                                                                          //
+//   Copyright (c) 2026 wer                                                 //
+//                                                                          //
+//   This file is distributed under the terms of the MIT License,           //
+//   see the file LICENSE at the root of the project.                       //
+//                                                                          //
+//**************************************************************************//
+
+// Boolean satisfiability, formulas written with `&&`, `||` and `not`:
+//
+//   let a = atom "a";
+//   let b = atom "b";
+//   sat (a && not b || b && not a)     // Sat [ ("a", ..); ("b", ..) ]
+//   sat (a && not a)                   // Unsat
+//
+// `sat` turns the formula into clauses (`to_cnf`) and solves them with
+// CDCL (`sat_cnf`): unit propagation on watched literals, clause learning,
+// VSIDS, restarts.
+
+type formula {
+  | Atom of string
+  | Top
+  | Bottom
+  | Not of formula
+  | And of formula, formula
+  | Or of formula, formula
+}
+
+fn atom name { Atom name }
+
+impl boolean of formula, formula {
+  op && a b { And (a, b) }
+  op || a b { Or (a, b) }
+}
+
+impl negation of formula {
+  fn not a { Not a }
+}
+
+fn implies a b { Or (Not a, b) }
+
+fn iff a b { And (implies a b, implies b a) }
+
+fn xor a b { Not (iff a b) }
+
+// All of them (`Top` if none), one of them (`Bottom` if none).
+fn conj fs { List.fold_left (^acc f -> if acc == Top then f else And (acc, f)) Top fs }
+
+fn disj fs { List.fold_left (^acc f -> if acc == Bottom then f else Or (acc, f)) Bottom fs }
+
+// Pairwise: as many clauses as there are pairs.
+fn at_most_one fs {
+  fn go acc l {
+    match l {
+    | [] -> conj (List.rev acc)
+    | f :: rest -> go (List.fold_left (^acc g -> Or (Not f, Not g) :: acc) acc rest) rest
+    }
+  }
+  go [] fs
+}
+
+fn exactly_one fs { And (disj fs, at_most_one fs) }
+
+// ---------------------------------------------------------------------------
+// Printing, with no more parentheses than needed.
+
+fn print_formula level f {
+  match f {
+  | Atom name -> print name
+  | Top -> print "true"
+  | Bottom -> print "false"
+  | Not g -> { print "not "; print_formula 2 g }
+  | And (a, b) -> {
+      if level > 1 then print "(";
+      print_formula 1 a; print " && "; print_formula 1 b;
+      if level > 1 then print ")"
+    }
+  | Or (a, b) -> {
+      if level > 0 then print "(";
+      print_formula 0 a; print " || "; print_formula 0 b;
+      if level > 0 then print ")"
+    }
+  }
+}
+
+impl showable of formula {
+  fn print f { print_formula 0 f }
+}
+
+// ---------------------------------------------------------------------------
+// Evaluation.
+
+// The names of the atoms, sorted.
+fn atoms f {
+  fn go acc f {
+    match f {
+    | Atom name -> name :: acc
+    | Top -> acc
+    | Bottom -> acc
+    | Not g -> go acc g
+    | And (a, b) -> go (go acc a) b
+    | Or (a, b) -> go (go acc a) b
+    }
+  }
+  List.sort_uniq compare (go [] f)
+}
+
+// The value of `f` for these values of its atoms (an atom not in `env`
+// raises `Not_found`).
+fn holds env f {
+  match f {
+  | Atom name -> List.assoc name env
+  | Top -> true
+  | Bottom -> false
+  | Not g -> not (holds env g)
+  | And (a, b) -> holds env a && holds env b
+  | Or (a, b) -> holds env a || holds env b
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Clauses. As in DIMACS files, the variables are numbered from 1, and a
+// literal is `v` or `-v`. An assignment is a `bool array` of `nvars + 1`
+// values, indexed by variable (index 0 unused).
+
+type cnf {
+  nvars of int;
+  names of string array;
+  clauses of int array array
+}
+
+// `names[i]` is the atom of variable `i + 1`; the variables after those are
+// the ones the translation added.
+fn cnf_of_clauses nvars clauses {
+  { nvars = nvars; names = [| |]; clauses = Array.of_list (List.map Array.of_list clauses) }
+}
+
+fn literal_true assignment l { if l > 0 then assignment[l] else not assignment[-l] }
+
+fn clause_true assignment c { Array.exists (literal_true assignment) c }
+
+// How many clauses the assignment leaves false: 0 for a model.
+fn count_unsatisfied p assignment {
+  Array.fold_left (^n c -> if clause_true assignment c then n else n + 1) 0 p.clauses
+}
+
+// Tseitin's translation: a new variable for each `&&`, `||` inside another
+// connective, so the clauses grow linearly with the formula. A formula
+// already in clause form gets no new variable.
+fn to_cnf f {
+  let names = Array.of_list (atoms f);
+  let index = Hashtbl.create 64;
+  iteri (^i name -> Hashtbl.replace index name (i + 1)) names;
+  let next = ref (len names);
+  let clauses = ref [];
+  fn add c { clauses = Array.of_list c :: *clauses }
+  fn fresh () { next += 1; *next }
+  // the literal standing for `g`
+  fn literal g {
+    match g {
+    | Atom name -> Hashtbl.find index name
+    | Top -> { let v = fresh (); add [v]; v }
+    | Bottom -> { let v = fresh (); add [-v]; v }
+    | Not h -> -(literal h)
+    | And (a, b) -> {
+        let x = literal a;
+        let y = literal b;
+        let v = fresh ();
+        add [-v; x]; add [-v; y]; add [v; -x; -y];
+        v
+      }
+    | Or (a, b) -> {
+        let x = literal a;
+        let y = literal b;
+        let v = fresh ();
+        add [v; -x]; add [v; -y]; add [-v; x; y];
+        v
+      }
+    }
+  }
+  // the formulas a clause is the disjunction of
+  fn disjuncts acc g {
+    match g {
+    | Or (a, b) -> disjuncts (disjuncts acc b) a
+    | Not (And (a, b)) -> disjuncts (disjuncts acc (Not b)) (Not a)
+    | Not (Not h) -> disjuncts acc h
+    | _ -> g :: acc
+    }
+  }
+  // the clauses of `g`, asserted true
+  fn assert_true g {
+    match g {
+    | And (a, b) -> { assert_true a; assert_true b }
+    | Not (Or (a, b)) -> { assert_true (Not a); assert_true (Not b) }
+    | Not (Not h) -> assert_true h
+    | _ -> {
+        let ds = disjuncts [] g;
+        if not (List.mem Top ds) then add (List.map literal (List.filter (^d -> d != Bottom) ds))
+      }
+    }
+  }
+  assert_true f;
+  { nvars = *next; names = names; clauses = Array.of_list (List.rev (*clauses)) }
+}
+
+// ---------------------------------------------------------------------------
+// CDCL. Inside the solver, variable `v` gives the literals `2v` (true) and
+// `2v + 1` (false), so that `l ^! 1` is the negation of `l`.
+
+fn internal_literal l { if l > 0 then 2 * l else 2 * (-l) + 1 }
+
+// An assignment satisfying every clause, or `None` if there is none.
+fn sat_cnf p {
+  let n = p.nvars;
+  let value_of = Array.make (n + 1) 0;          // 1, -1, or 0 if unassigned
+  let level = Array.make (n + 1) 0;             // decision level
+  let reason = Array.make (n + 1) [| 0 |];      // the clause that implied it
+  let phase = Array.make (n + 1) (-1);          // last value, tried first
+  let activity = Array.make (n + 1) 0.;
+  let increment = ref 1.;
+  let seen = Array.make (n + 1) false;
+  let watches = Array.make (2 * n + 2) [];      // clauses watching a literal
+  let trail = Array.make (n + 1) 0;             // literals made true, in order
+  let size = ref 0;
+  let head = ref 0;                             // next one to propagate
+  let depth = ref 0;
+  let empty = ref false;
+
+  fn value l { if l &! 1 == 0 then value_of[l >! 1] else -value_of[l >! 1] }
+
+  fn enqueue l why {
+    let v = l >! 1;
+    value_of[v] = if l &! 1 == 0 then 1 else -1;
+    level[v] = *depth;
+    reason[v] = why;
+    trail[*size] = l;
+    size += 1
+  }
+
+  // the first two literals of a clause are the watched ones
+  fn watch c {
+    watches[c[0]] = c :: watches[c[0]];
+    watches[c[1]] = c :: watches[c[1]]
+  }
+
+  // Unit propagation: the clause found false, or `[| |]`.
+  fn propagate () {
+    if *head == *size then [| |]
+    else {
+      let false_lit = trail[*head] ^! 1;
+      head += 1;
+      let watching = watches[false_lit];
+      watches[false_lit] = [];
+      fn visit l {
+        match l {
+        | [] -> [| |]
+        | c :: rest -> {
+            if c[0] == false_lit then { c[0] = c[1]; c[1] = false_lit };
+            fn other k { if k >= Array.length c then -1 else if value c[k] != -1 then k else other (k + 1) }
+            let k = if value c[0] == 1 then -1 else other 2;
+            if k >= 0 then {
+              c[1] = c[k];
+              c[k] = false_lit;
+              watches[c[1]] = c :: watches[c[1]];
+              visit rest
+            } else {
+              watches[false_lit] = c :: watches[false_lit];
+              if value c[0] == -1 then {
+                watches[false_lit] = List.rev_append rest watches[false_lit];
+                c
+              } else {
+                if value c[0] == 0 then enqueue c[0] c;
+                visit rest
+              }
+            }
+          }
+        }
+      }
+      let conflict = visit watching;
+      if Array.length conflict > 0 then conflict else propagate ()
+    }
+  }
+
+  fn bump v {
+    activity[v] = activity[v] + *increment;
+    if activity[v] > 1e100 then {
+      iter (^i -> activity[i] = activity[i] * 1e-100) (0..=n);
+      increment = *increment * 1e-100
+    }
+  }
+
+  // The clause learnt from a conflict (first unique implication point), its
+  // asserting literal first, one of the backjump level second.
+  fn analyze conflict {
+    let learnt = ref [];
+    let pending = ref 0;        // literals of this level still to resolve
+    fn resolve c implied index {
+      iter (^q -> {
+        let v = q >! 1;
+        if q != implied && not seen[v] && level[v] > 0 then {
+          seen[v] = true;
+          bump v;
+          if level[v] == *depth then pending += 1 else learnt = q :: *learnt
+        }
+      }) c;
+      fn last_seen i { if seen[trail[i] >! 1] then i else last_seen (i - 1) }
+      let i = last_seen index;
+      let l = trail[i];
+      seen[l >! 1] = false;
+      pending -= 1;
+      if *pending == 0 then l ^! 1 else resolve reason[l >! 1] l (i - 1)
+    }
+    let asserting = resolve conflict (-1) (*size - 1);
+    let c = Array.of_list (asserting :: *learnt);
+    iter (^q -> seen[q >! 1] = false) (*learnt);
+    iter (^i -> {
+      if i > 1 && level[c[i] >! 1] > level[c[1] >! 1] then {
+        let q = c[1];
+        c[1] = c[i];
+        c[i] = q
+      }
+    }) (0..len c);
+    c
+  }
+
+  fn backtrack target {
+    if *size > 0 && level[trail[*size - 1] >! 1] > target then {
+      size -= 1;
+      let v = trail[*size] >! 1;
+      phase[v] = value_of[v];
+      value_of[v] = 0;
+      backtrack target
+    } else {
+      head = *size;
+      depth = target
+    }
+  }
+
+  // the unassigned variable of highest activity, 0 if none is left
+  fn pick () {
+    fn go best v {
+      if v > n then best
+      else go (if value_of[v] == 0 && (best == 0 || activity[v] > activity[best]) then v else best) (v + 1)
+    }
+    go 0 1
+  }
+
+  // a clause of the problem, simplified
+  fn add_clause c {
+    let lits = List.sort_uniq compare (List.map internal_literal (Array.to_list c));
+    if not (List.exists (^l -> List.mem (l ^! 1) lits) lits) then {
+      match lits {
+      | [] -> empty = true
+      | [ l ] -> { if value l == -1 then empty = true else if value l == 0 then enqueue l [| l |] }
+      | _ -> watch (Array.of_list lits)
+      }
+    }
+  }
+
+  fn search conflicts limit {
+    let conflict = propagate ();
+    if Array.length conflict > 0 then {
+      if *depth == 0 then None
+      else {
+        let c = analyze conflict;
+        backtrack (if len c == 1 then 0 else level[c[1] >! 1]);
+        if len c > 1 then watch c;
+        enqueue c[0] c;
+        increment = *increment / 0.95;
+        search (conflicts + 1) limit
+      }
+    } else if conflicts >= limit then {
+      backtrack 0;
+      search 0 (limit + limit / 2)
+    } else {
+      let v = pick ();
+      if v == 0 then Some (Array.init (n + 1) (^i -> value_of[i] == 1))
+      else {
+        depth += 1;
+        enqueue (if phase[v] == 1 then 2 * v else 2 * v + 1) [| |];
+        search conflicts limit
+      }
+    }
+  }
+
+  iter add_clause p.clauses;
+  if *empty then None else search 0 100
+}
+
+// ---------------------------------------------------------------------------
+// On formulas.
+
+type sat_result {
+  | Sat of (string, bool) list
+  | Unsat
+}
+
+// The values of the atoms, read in an assignment of `p`'s variables.
+fn model_of p assignment { List.init (len p.names) (^i -> (p.names[i], assignment[i + 1])) }
+
+// Values of the atoms making `f` true, if there are any.
+fn sat f {
+  let p = to_cnf f;
+  match sat_cnf p {
+  | Some assignment -> Sat (model_of p assignment)
+  | None -> Unsat
+  }
+}
+
+// `true` for every value of the atoms.
+fn tautology f { sat (Not f) == Unsat }
+
+// The same value for every value of the atoms.
+fn equivalent a b { tautology (iff a b) }

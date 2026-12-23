@@ -37,6 +37,24 @@ true
 [ 1; 2; 4; 8 ]
 13
 false
+=== run/boolean.scaml
+Or (And (V "a", V "b"), V "c")
+false
+true
+printed
+false
+false
+false
+true
+[ true; false ]
+false
+And (Not (V "a"), Not (Or (V "b", V "c")))
+false
+[ false; true ]
+[ Not (V "a") ]
+true
+Not (V "d")
+false
 === run/btree.scaml
 2
 ├── 1
@@ -670,6 +688,19 @@ ref 8
 ab
 ref [ 1; 2; 3 ]
 [| 11; 2 |]
+=== run/sat.scaml
+a && not (b || a) || b
+Sat [ ("a", true); ("b", false) ]
+Unsat
+Sat [  ]
+Unsat
+true
+true
+false
+wrong on clauses: 0
+wrong on formulas: 0
+Unsat
+7
 === run/show.scaml
 42
 3.5
@@ -859,7 +890,7 @@ exit 1
 === errors/trait_override_warning.scaml
 File "errors/trait_override_warning.scaml", line 3, characters 0-18:
 Warning trait-override: `len` is a method of trait `sizable`: this definition hides it (here, `len` is this one)
-File "stdlib/core.scaml", lines 635-637, characters 0-1:
+File "stdlib/core.scaml", lines 666-668, characters 0-1:
   the trait is here
 
 File "errors/trait_override_warning.scaml", line 5, characters 19-33:
