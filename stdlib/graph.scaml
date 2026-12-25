@@ -1,0 +1,583 @@
+//**************************************************************************//
+//                                                                          //
+//                                  SCaml                                   //
+//                                                                          //
+//   Hadrien Lagier (wer)                                                   //
+//   Claude (Anthropic), co-author                                          //
+//                                                                          //
+//   Copyright (c) 2026 wer                                                 //
+//                                                                          //
+//   This file is distributed under the terms of the MIT License,           //
+//   see the file LICENSE at the root of the project.                       //
+//                                                                          //
+//**************************************************************************//
+
+// Graphs, with vertices of any type and integer weights.
+//
+//   let g = graph [ ("Paris", "Lyon", 465); ("Lyon", "Marseille", 315) ];
+//   shortest_path g "Paris" "Marseille"  // Some (780, [ "Paris"; .. ])
+//
+// Built from a list of weighted edges (`graph`), of unweighted ones
+// (`graph_of_edges`), an adjacency table (`graph_of_adjacency`), a matrix
+// (`graph_of_matrix`) or a grid (`graph_of_grid`). Undirected unless
+// `~directed=true`.
+//
+// The searches also work on a graph never built, given by the function of
+// a vertex's neighbours: `bfs_from`, `dfs_from`, `dijkstra_from`,
+// `astar_from`.
+//
+// The depth-first walks are recursive.
+
+#use "stdlib/qs.scaml"
+#use "stdlib/union_find.scaml"
+
+type v graph {
+  directed of bool;
+  order of v list;                       // the vertices, as first met
+  table of (v, (v, int) list) Hashtbl.t  // vertex -> (neighbour, weight)
+}
+
+// ---------------------------------------------------------------------------
+// Constructors.
+
+// From the vertices and the edges, in order.
+fn build_graph directed vertices edge_list {
+  let table = Hashtbl.create 16;
+  let order = ref [];
+  fn add v {
+    if not (Hashtbl.mem table v) then {
+      Hashtbl.replace table v [];
+      order = v :: *order
+    }
+  }
+  fn link a b w { Hashtbl.replace table a ((b, w) :: Hashtbl.find table a) }
+  List.iter add vertices;
+  List.iter (^(a, b, w) -> {
+    add a;
+    add b;
+    link a b w;
+    if not directed && a != b then link b a w
+  }) edge_list;
+  List.iter (^v -> Hashtbl.replace table v (List.rev (Hashtbl.find table v))) (*order);
+  { directed = directed; order = List.rev (*order); table = table }
+}
+
+// `(from, to, weight)` edges. `~vertices` adds vertices with no edge.
+fn graph ?(directed=false) ?(vertices=[]) edge_list {
+  build_graph directed vertices edge_list
+}
+
+// `(from, to)` edges, each of weight 1.
+fn graph_of_edges ?(directed=false) ?(vertices=[]) pairs {
+  build_graph directed vertices (List.map (^(a, b) -> (a, b, 1)) pairs)
+}
+
+// `(vertex, neighbours)`, weights 1. Undirected, an edge may be listed from
+// one end or both.
+fn graph_of_adjacency ?(directed=false) adjacency {
+  let seen = Hashtbl.create 16;
+  let kept = List.concat_map (^(a, neighbours) ->
+    List.filter_map (^b -> {
+      if Hashtbl.mem seen (a, b) || not directed && Hashtbl.mem seen (b, a) then None
+      else {
+        Hashtbl.replace seen (a, b) ();
+        Some (a, b, 1)
+      }
+    }) neighbours) adjacency;
+  build_graph directed (List.map fst adjacency) kept
+}
+
+// `m[i][j]` is the weight of the edge from `i` to `j`, `~none` (0) meaning
+// there is none. Undirected, the matrix must be symmetric.
+fn graph_of_matrix ?(directed=false) ?(none=0) m {
+  let n = Array.length m;
+  let indices = List.init n Fun.id;
+  let found = List.concat_map (^i -> {
+    if Array.length m[i] != n then failwith "graph_of_matrix: the matrix must be square";
+    List.filter_map (^j -> {
+      if not directed && m[i][j] != m[j][i] then
+        failwith "graph_of_matrix: the matrix isn't symmetric, use ~directed=true";
+      if m[i][j] == none || not directed && j < i then None else Some (i, j, m[i][j])
+    }) indices
+  }) indices;
+  build_graph directed indices found
+}
+
+// A maze as an array of strings: a vertex `(row, column)` for each cell that
+// isn't `~wall`, linked to the free cells above, below, left and right.
+fn graph_of_grid ?(wall='#') grid {
+  let rows = Array.length grid;
+  fn free r c { r >= 0 && r < rows && c >= 0 && c < String.length grid[r] && grid[r][c] != wall }
+  let cells = List.concat_map (^r ->
+    List.filter_map (^c -> if free r c then Some (r, c) else None) (List.init (String.length grid[r]) Fun.id)
+  ) (List.init rows Fun.id);
+  let found = List.concat_map (^(r, c) ->
+    List.filter_map (^(r2, c2) -> if free r2 c2 then Some ((r, c), (r2, c2), 1) else None)
+      [ (r, c + 1); (r + 1, c) ]
+  ) cells;
+  build_graph false cells found
+}
+
+// ---------------------------------------------------------------------------
+// Reading a graph.
+
+fn vertices g { g.order }
+
+fn has_vertex g v { Hashtbl.mem g.table v }
+
+// The `(neighbour, weight)` of `v` (`Not_found` if it isn't a vertex).
+fn weighted_neighbors g v { Hashtbl.find g.table v }
+
+fn neighbors g v { List.map fst (weighted_neighbors g v) }
+
+// Every edge `(from, to, weight)`; undirected, each one once.
+fn edges g {
+  let done = Hashtbl.create 16;
+  List.concat_map (^a -> {
+    let l = List.filter_map (^(b, w) ->
+      if not g.directed && Hashtbl.mem done b then None else Some (a, b, w)
+    ) (weighted_neighbors g a);
+    Hashtbl.replace done a ();
+    l
+  }) (vertices g)
+}
+
+fn has_edge g a b { has_vertex g a && List.mem_assoc b (weighted_neighbors g a) }
+
+// The graph with its edges turned around.
+fn reverse_graph g {
+  if not g.directed then g
+  else build_graph true (vertices g) (List.map (^(a, b, w) -> (b, a, w)) (edges g))
+}
+
+impl sizable of graph {
+  fn len g { Hashtbl.length g.table }
+}
+
+impl showable of e graph {
+  fn print g {
+    print (if g.directed then "digraph {" else "graph {");
+    let arrow = if g.directed then " -> " else " -- ";
+    iteri (^i (a, b, w) -> {
+      print (if i == 0 then " " else "; ");
+      print a; print arrow; print b;
+      if w != 1 then { print " : "; print w }
+    }) (edges g);
+    print " }"
+  }
+}
+
+fn check_directed name g {
+  if not g.directed then failwith (name + ": needs a directed graph (~directed=true)")
+}
+
+fn check_undirected name g {
+  if g.directed then failwith (name + ": needs an undirected graph")
+}
+
+// ---------------------------------------------------------------------------
+// Searches on a graph given by its neighbours function: the graph may be
+// huge, or infinite, as long as the goal is reachable.
+
+// The path to `v`, following the predecessors.
+fn path_to previous v {
+  fn back acc x {
+    match Hashtbl.find_opt previous x {
+    | Some p -> back (x :: acc) p
+    | None -> x :: acc
+    }
+  }
+  back [] v
+}
+
+// Breadth first from `start`: calls `visit v distance` on each vertex, the
+// nearest first, until it answers `true`. That vertex and the predecessors.
+fn bfs_walk start next visit {
+  let previous = Hashtbl.create 64;
+  let seen = Hashtbl.create 64;
+  let queue = Queue.create ();
+  Hashtbl.replace seen start 0;
+  Queue.push start queue;
+  fn go () {
+    match Queue.take_opt queue {
+    | None -> None
+    | Some v -> {
+        let d = Hashtbl.find seen v;
+        if visit v d then Some (v, d)
+        else {
+          List.iter (^u -> {
+            if not (Hashtbl.mem seen u) then {
+              Hashtbl.replace seen u (d + 1);
+              Hashtbl.replace previous u v;
+              Queue.push u queue
+            }
+          }) (next v);
+          go ()
+        }
+      }
+    }
+  }
+  (go (), previous)
+}
+
+// The fewest moves from `start` to a vertex that `is_goal`:
+// `Some (moves, path)`.
+fn bfs_from start next is_goal {
+  let (found, previous) = bfs_walk start next (^v _ -> is_goal v);
+  match found {
+  | Some (v, d) -> Some (d, path_to previous v)
+  | None -> None
+  }
+}
+
+// Depth first, preorder: the vertices reachable from `start`.
+fn dfs_from start next {
+  let seen = Hashtbl.create 64;
+  let out = ref [];
+  fn go v {
+    if not (Hashtbl.mem seen v) then {
+      Hashtbl.replace seen v ();
+      out = v :: *out;
+      List.iter (^u -> go u) (next v)
+    }
+  }
+  go start;
+  List.rev (*out)
+}
+
+// A*: the cheapest way from `start` to a vertex that `is_goal`, `next` giving
+// `(neighbour, weight)` (no negative weight). `heuristic v` estimates the
+// cost left from `v` and must never exceed it. `Some (cost, path)`.
+fn astar_from start next heuristic is_goal {
+  let best = Hashtbl.create 64;
+  let previous = Hashtbl.create 64;
+  let queue = make_pqueue (^(p1, _, _) (p2, _, _) -> Int.compare p1 p2);
+  Hashtbl.replace best start 0;
+  pqueue_push (heuristic start, 0, start) queue;
+  fn go () {
+    if *queue.size == 0 then None
+    else {
+      let (_, cost, v) = pqueue_pop queue;
+      // an outdated entry: `v` was reached more cheaply since
+      if cost > Hashtbl.find best v then go ()
+      else if is_goal v then Some (cost, path_to previous v)
+      else {
+        List.iter (^(u, w) -> {
+          if w < 0 then failwith "dijkstra: negative weight, use bellman_ford";
+          let c = cost + w;
+          let better = match Hashtbl.find_opt best u { | Some old -> c < old | None -> true };
+          if better then {
+            Hashtbl.replace best u c;
+            Hashtbl.replace previous u v;
+            pqueue_push (c + heuristic u, c, u) queue
+          }
+        }) (next v);
+        go ()
+      }
+    }
+  }
+  go ()
+}
+
+// The same without an estimate (Dijkstra).
+fn dijkstra_from start next is_goal { astar_from start next (^_ -> 0) is_goal }
+
+// ---------------------------------------------------------------------------
+// Searches on a graph.
+
+// The vertices reachable from `s`, nearest first.
+fn bfs g s {
+  let out = ref [];
+  let _ = bfs_walk s (neighbors g) (^v _ -> { out = v :: *out; false });
+  List.rev (*out)
+}
+
+fn dfs g s { dfs_from s (neighbors g) }
+
+// `(vertex, number of edges from s)` of every reachable vertex.
+fn hop_distances g s {
+  let out = ref [];
+  let _ = bfs_walk s (neighbors g) (^v d -> { out = (v, d) :: *out; false });
+  List.rev (*out)
+}
+
+// The path with the fewest edges: `Some (edges, path)`.
+fn hops_path g a b { bfs_from a (neighbors g) (^v -> v == b) }
+
+// The path of least total weight: `Some (cost, path)`, no negative weight.
+fn shortest_path g a b { dijkstra_from a (weighted_neighbors g) (^v -> v == b) }
+
+// `(vertex, cost)` of every vertex reachable from `s`, cheapest first.
+fn distances g s {
+  let out = ref [];
+  let next = weighted_neighbors g;
+  let best = Hashtbl.create 64;
+  let queue = make_pqueue (^(c1, _) (c2, _) -> Int.compare c1 c2);
+  Hashtbl.replace best s 0;
+  pqueue_push (0, s) queue;
+  let done = Hashtbl.create 64;
+  fn go () {
+    if *queue.size > 0 then {
+      let (cost, v) = pqueue_pop queue;
+      if not (Hashtbl.mem done v) then {
+        Hashtbl.replace done v ();
+        out = (v, cost) :: *out;
+        List.iter (^(u, w) -> {
+          if w < 0 then failwith "distances: negative weight, use bellman_ford";
+          let c = cost + w;
+          let better = match Hashtbl.find_opt best u { | Some old -> c < old | None -> true };
+          if better then {
+            Hashtbl.replace best u c;
+            pqueue_push (c, u) queue
+          }
+        }) (next v)
+      };
+      go ()
+    }
+  }
+  go ();
+  List.rev (*out)
+}
+
+// With negative weights: `Some [ (vertex, cost); .. ]` of the vertices
+// reachable from `s`, or `None` if a negative cycle is.
+fn bellman_ford g s {
+  let best = Hashtbl.create 64;
+  Hashtbl.replace best s 0;
+  // every arc: an undirected edge both ways
+  let arcs = List.concat_map (^a -> List.map (^(b, w) -> (a, b, w)) (weighted_neighbors g a)) (vertices g);
+  fn relax () {
+    List.fold_left (^changed (a, b, w) -> {
+      match Hashtbl.find_opt best a {
+      | None -> changed
+      | Some d -> {
+          let better = match Hashtbl.find_opt best b { | Some old -> d + w < old | None -> true };
+          if better then { Hashtbl.replace best b (d + w); true } else changed
+        }
+      }
+    }) false arcs
+  }
+  fn go rounds {
+    if not (relax ()) then
+      Some (List.filter_map (^v -> match Hashtbl.find_opt best v { | Some d -> Some (v, d) | None -> None }) (vertices g))
+    else if rounds >= len g then None
+    else go (rounds + 1)
+  }
+  go 1
+}
+
+// Floyd-Warshall, between every pair: `Some [ ((from, to), cost); .. ]` of
+// the pairs joined, or `None` if there is a negative cycle. In O(n^3).
+fn all_distances g {
+  let vs = Array.of_list (vertices g);
+  let n = Array.length vs;
+  let index = Hashtbl.create 64;
+  Array.iteri (^i v -> Hashtbl.replace index v i) vs;
+  let d = Array.init n (^_ -> Array.make n None);
+  fn shorten i j c {
+    match d[i][j] {
+    | Some old -> { if c < old then d[i][j] = Some c }
+    | None -> d[i][j] = Some c
+    }
+  }
+  Array.iteri (^i v -> {
+    shorten i i 0;
+    List.iter (^(u, w) -> shorten i (Hashtbl.find index u) w) (weighted_neighbors g v)
+  }) vs;
+  let all = List.init n Fun.id;
+  List.iter (^k ->
+    List.iter (^i ->
+      List.iter (^j ->
+        match (d[i][k], d[k][j]) {
+        | (Some a, Some b) -> shorten i j (a + b)
+        | _ -> ()
+        }
+      ) all
+    ) all
+  ) all;
+  let negative = List.exists (^i -> match d[i][i] { | Some c -> c < 0 | None -> false }) all;
+  if negative then None
+  else Some (List.concat_map (^i ->
+    List.filter_map (^j -> match d[i][j] { | Some c -> Some ((vs[i], vs[j]), c) | None -> None }) all
+  ) all)
+}
+
+// ---------------------------------------------------------------------------
+// Structure.
+
+// The groups of vertices linked together (directed: ignoring directions).
+fn connected_components g {
+  let uf = make_union_find (vertices g);
+  List.iter (^(a, b, _) -> ignore (join uf a b)) (edges g);
+  sets uf
+}
+
+// An order where every edge goes forward, or `None` if there is a cycle.
+fn topological_sort g {
+  check_directed "topological_sort" g;
+  let incoming = Hashtbl.create 64;
+  List.iter (^v -> Hashtbl.replace incoming v 0) (vertices g);
+  List.iter (^(_, b, _) -> Hashtbl.replace incoming b (Hashtbl.find incoming b + 1)) (edges g);
+  let queue = Queue.create ();
+  List.iter (^v -> if Hashtbl.find incoming v == 0 then Queue.push v queue) (vertices g);
+  fn go acc {
+    match Queue.take_opt queue {
+    | None -> if List.length acc == len g then Some (List.rev acc) else None
+    | Some v -> {
+        List.iter (^u -> {
+          let n = Hashtbl.find incoming u - 1;
+          Hashtbl.replace incoming u n;
+          if n == 0 then Queue.push u queue
+        }) (neighbors g v);
+        go (v :: acc)
+      }
+    }
+  }
+  go []
+}
+
+fn has_cycle g {
+  if g.directed then {
+    match topological_sort g { | Some _ -> false | None -> true }
+  } else {
+    let uf = make_union_find (vertices g);
+    List.exists (^(a, b, _) -> not (join uf a b)) (edges g)
+  }
+}
+
+// Tarjan: the groups of vertices that all reach each other, a group before
+// those that lead to it.
+fn strongly_connected_components g {
+  check_directed "strongly_connected_components" g;
+  let index = Hashtbl.create 64;
+  let low = Hashtbl.create 64;
+  let on_stack = Hashtbl.create 64;
+  let stack = ref [];
+  let next = ref 0;
+  let out = ref [];
+  fn visit v {
+    Hashtbl.replace index v (*next);
+    Hashtbl.replace low v (*next);
+    next += 1;
+    stack = v :: *stack;
+    Hashtbl.replace on_stack v ();
+    List.iter (^u -> {
+      if not (Hashtbl.mem index u) then {
+        visit u;
+        Hashtbl.replace low v (min (Hashtbl.find low v) (Hashtbl.find low u))
+      } else if Hashtbl.mem on_stack u then
+        Hashtbl.replace low v (min (Hashtbl.find low v) (Hashtbl.find index u))
+    }) (neighbors g v);
+    // `v` is the first met of its group: the group is on top of the stack
+    if Hashtbl.find low v == Hashtbl.find index v then {
+      fn pop group {
+        match *stack {
+        | [] -> group
+        | u :: rest -> {
+            stack = rest;
+            Hashtbl.remove on_stack u;
+            if u == v then u :: group else pop (u :: group)
+          }
+        }
+      }
+      out = pop [] :: *out
+    }
+  }
+  List.iter (^v -> if not (Hashtbl.mem index v) then visit v) (vertices g);
+  List.rev (*out)
+}
+
+// `Some (left, right)`, every edge between the two sides, or `None`.
+fn bipartition g {
+  check_undirected "bipartition" g;
+  let side = Hashtbl.create 64;
+  fn paint v s {
+    match Hashtbl.find_opt side v {
+    | Some old -> old == s
+    | None -> {
+        Hashtbl.replace side v s;
+        List.for_all (^u -> paint u (not s)) (neighbors g v)
+      }
+    }
+  }
+  if List.for_all (^v -> Hashtbl.mem side v || paint v true) (vertices g) then
+    Some (List.partition (^v -> Hashtbl.find side v) (vertices g))
+  else None
+}
+
+// Kruskal: `(total weight, edges)` of a minimum spanning tree (one tree per
+// component if the graph isn't connected).
+fn spanning_tree g {
+  check_undirected "spanning_tree" g;
+  let uf = make_union_find (vertices g);
+  let sorted = List.stable_sort (^(_, _, w1) (_, _, w2) -> Int.compare w1 w2) (edges g);
+  let kept = List.filter (^(a, b, _) -> join uf a b) sorted;
+  (List.fold_left (^acc (_, _, w) -> acc + w) 0 kept, kept)
+}
+
+// ---------------------------------------------------------------------------
+// Flows and matchings.
+
+// The largest flow from `source` to `sink`, the weights being capacities
+// (Edmonds-Karp). Undirected, an edge carries it either way.
+fn max_flow g source sink {
+  if source == sink then failwith "max_flow: the source is the sink";
+  let residual = Hashtbl.create 64;      // (a, b) -> capacity left
+  let around = Hashtbl.create 64;        // a -> the b's of residual arcs
+  fn capacity a b { match Hashtbl.find_opt residual (a, b) { | Some c -> c | None -> 0 } }
+  fn add a b c {
+    if not (Hashtbl.mem residual (a, b)) then
+      Hashtbl.add around a b;
+    Hashtbl.replace residual (a, b) (capacity a b + c)
+  }
+  List.iter (^a ->
+    List.iter (^(b, w) -> {
+      if w < 0 then failwith "max_flow: negative capacity";
+      add a b w;
+      add b a 0
+    }) (weighted_neighbors g a)
+  ) (vertices g);
+  fn open_neighbors a { List.filter (^b -> capacity a b > 0) (Hashtbl.find_all around a) }
+  fn augment total {
+    match bfs_from source open_neighbors (^v -> v == sink) {
+    | None -> total
+    | Some (_, path) -> {
+        fn pairs l { match l { | a :: b :: rest -> (a, b) :: pairs (b :: rest) | _ -> [] } }
+        let steps = pairs path;
+        let flow = List.fold_left (^m (a, b) -> min m (capacity a b)) max_int steps;
+        List.iter (^(a, b) -> { add a b (-flow); add b a flow }) steps;
+        augment (total + flow)
+      }
+    }
+  }
+  augment 0
+}
+
+// A largest set of edges with no vertex in common, in a bipartite graph
+// (Kuhn): `[ (left, right); .. ]`.
+fn matching g {
+  match bipartition g {
+  | None -> failwith "matching: needs a bipartite graph"
+  | Some (left, _) -> {
+      let partner = Hashtbl.create 64;   // right -> left
+      fn place seen a {
+        List.exists (^b -> {
+          if Hashtbl.mem seen b then false
+          else {
+            Hashtbl.replace seen b ();
+            let free = match Hashtbl.find_opt partner b {
+              | None -> true
+              | Some other -> place seen other
+            };
+            if free then Hashtbl.replace partner b a;
+            free
+          }
+        }) (neighbors g a)
+      }
+      List.iter (^a -> ignore (place (Hashtbl.create 16) a)) left;
+      let chosen = Hashtbl.create 64;
+      Hashtbl.iter (^b a -> Hashtbl.replace chosen a b) partner;
+      List.filter_map (^a -> match Hashtbl.find_opt chosen a { | Some b -> Some (a, b) | None -> None }) left
+    }
+  }
+}

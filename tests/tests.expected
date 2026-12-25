@@ -302,6 +302,37 @@ pas de trou, {accolades}
 3
 0
 1
+=== run/graph.scaml
+graph { "Paris" -- "Lyon" : 465; "Paris" -- "Marseille" : 900; "Lyon" -- "Marseille" : 315 }
+Some (780, [ "Paris"; "Lyon"; "Marseille" ])
+Some (1, [ "Paris"; "Marseille" ])
+[ ("Lyon", 0); ("Marseille", 315); ("Paris", 465) ]
+(780, [ ("Lyon", "Marseille", 315); ("Paris", "Lyon", 465) ])
+true
+digraph { 1 -> 2; 1 -> 3; 2 -> 3; 3 -> 4 }
+Some [ 1; 2; 3; 4 ]
+false
+[ [ 4 ]; [ 3 ]; [ 2 ]; [ 1 ] ]
+None
+[ 1; 2; 3; 4 ]
+[ 1; 2; 3; 4 ]
+[ (1, 0); (2, 1); (3, 1); (4, 2) ]
+digraph { 2 -> 1; 3 -> 1; 3 -> 2; 4 -> 3 }
+graph { 0 -- 1; 0 -- 2 }
+[ [ 0; 1; 2 ]; [ 3 ] ]
+Some ([ 0; 3 ], [ 1; 2 ])
+4
+graph { 0 -- 1 : 4; 1 -- 2 }
+Some [ ((0, 0), 0); ((0, 1), 4); ((0, 2), 5); ((1, 0), 4); ((1, 1), 0); ((1, 2), 1); ((2, 0), 5); ((2, 1), 1); ((2, 2), 0) ]
+Some (8, [ (0, 1); (0, 0); (1, 0); (2, 0); (2, 1); (2, 2); (2, 3); (1, 3); (0, 3) ])
+Some [ (0, 0); (1, 4); (2, 1) ]
+None
+19
+[ ("ann", "y"); ("bob", "x") ]
+Some (8, [ 1; 2; 3; 6; 12; 24; 25; 50; 100 ])
+Some (8, [ 0; 1; 6; 11; 12 ])
+wrong on directed graphs: 0
+wrong on flows: 0
 === run/hashmap.scaml
 11
 None
@@ -797,6 +828,21 @@ Meow, Tom
 int 5
 point 1,2
 b
+=== run/union_find.scaml
+true
+true
+true
+false
+true
+false
+4
+2
+[ [ 1; 2; 3; 4 ]; [ 5 ] ]
+true
+[ [ 1; 2; 3; 4 ]; [ 5; 6 ] ]
+true
+1
+union_find (1 sets)
 === errors/eta_not_function.scaml
 File "errors/eta_not_function.scaml", line 2, characters 0-19:
 Error: `answer` has no parameters, so it must be a function itself (η-reduced, as `fn triple { mul 3 }`), but its type is `int`.

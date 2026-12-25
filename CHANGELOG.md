@@ -90,6 +90,16 @@ syntax and the standard library may still change between minor versions.
   printed as `PQueue [ 1; 2; 4 ]`.
 - `fold_right` on a `Queue` or a `Stack` builds one list instead of two
   (no more `List.rev`): twice as fast (0.55 s → 0.25 s over 10⁷ elements).
+- `stdlib/graph.scaml` (`#use "stdlib/graph.scaml"`): graphs with
+  vertices of any type, built by `graph`, `graph_of_edges`,
+  `graph_of_adjacency`, `graph_of_matrix` or `graph_of_grid`. `bfs`, `dfs`,
+  `shortest_path`, `distances`, `bellman_ford`, `all_distances`,
+  `topological_sort`, `has_cycle`, `connected_components`,
+  `strongly_connected_components`, `bipartition`, `spanning_tree`,
+  `max_flow`, `matching`; `bfs_from`, `dfs_from`, `dijkstra_from` and
+  `astar_from` search a graph given only by its neighbours function.
+- `stdlib/union_find.scaml`: `make_union_find`, `join`, `find_root`,
+  `same_set`, `set_size`, `set_count`, `sets`.
 - `stdlib/sat.scaml` (`#use "stdlib/sat.scaml"`): boolean
   satisfiability, formulas written with `atom "a"`, `&&`, `||`, `not`
   (and `implies`, `iff`, `xor`, `conj`, `disj`, `at_most_one`,

@@ -1,0 +1,110 @@
+//**************************************************************************//
+//                                                                          //
+//                                  SCaml                                   //
+//                                                                          //
+//   Hadrien Lagier (wer)                                                   //
+//   Claude (Anthropic), co-author                                          //
+//                                                                          //
+//   Copyright (c) 2026 wer                                                 //
+//                                                                          //
+//   This file is distributed under the terms of the MIT License,           //
+//   see the file LICENSE at the root of the project.                       //
+//                                                                          //
+//**************************************************************************//
+
+// Union-find (disjoint sets), on elements of any type:
+//
+//   let uf = make_union_find [ 1; 2; 3; 4 ];
+//   join uf 1 2;                 // true: they were apart
+//   same_set uf 2 1              // true
+//   set_count uf                 // 3
+//
+// An element not given at the start is added, alone, when first met.
+// With path compression and union by size: nearly constant time.
+
+type a union_find {
+  parent of (a, a) Hashtbl.t;
+  weight of (a, int) Hashtbl.t;
+  added of a list ref;
+  count of int ref
+}
+
+fn add_element uf x {
+  if not (Hashtbl.mem uf.parent x) then {
+    Hashtbl.replace uf.parent x x;
+    Hashtbl.replace uf.weight x 1;
+    uf.added := x :: *uf.added;
+    uf.count := *uf.count + 1
+  }
+}
+
+fn make_union_find elements {
+  let uf = { parent = Hashtbl.create 16; weight = Hashtbl.create 16; added = ref []; count = ref 0 };
+  List.iter (^x -> add_element uf x) elements;
+  uf
+}
+
+// The representative of the set of `x`: the same for all its elements.
+fn find_root uf x {
+  add_element uf x;
+  fn climb y {
+    let p = Hashtbl.find uf.parent y;
+    if p == y then y
+    else {
+      let root = climb p;
+      Hashtbl.replace uf.parent y root;
+      root
+    }
+  }
+  climb x
+}
+
+// Merges the sets of `a` and `b`; `false` if they were already the same.
+fn join uf a b {
+  let ra = find_root uf a;
+  let rb = find_root uf b;
+  if ra == rb then false
+  else {
+    let wa = Hashtbl.find uf.weight ra;
+    let wb = Hashtbl.find uf.weight rb;
+    let (big, small) = if wa >= wb then (ra, rb) else (rb, ra);
+    Hashtbl.replace uf.parent small big;
+    Hashtbl.replace uf.weight big (wa + wb);
+    uf.count := *uf.count - 1;
+    true
+  }
+}
+
+fn same_set uf a b { find_root uf a == find_root uf b }
+
+fn set_size uf x { Hashtbl.find uf.weight (find_root uf x) }
+
+fn set_count uf { *uf.count }
+
+// The sets, each in the order its elements were added.
+fn sets uf {
+  let members = Hashtbl.create 16;
+  let roots = ref [];
+  // latest first, so that consing puts them back in order
+  List.iter (^x -> {
+    let r = find_root uf x;
+    match Hashtbl.find_opt members r {
+    | Some l -> Hashtbl.replace members r (x :: l)
+    | None -> Hashtbl.replace members r [ x ]
+    }
+  }) (*uf.added);
+  List.iter (^x -> {
+    let r = find_root uf x;
+    if not (List.mem r (*roots)) then roots = r :: *roots
+  }) (List.rev (*uf.added));
+  List.rev_map (^r -> Hashtbl.find members r) (*roots)
+}
+
+// shown by its number of sets: `sets uf` gives them
+impl showable of e union_find {
+  fn print uf {
+    print "union_find (";
+    print (set_count uf);
+    print " sets)"
+  }
+}

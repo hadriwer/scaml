@@ -1,0 +1,87 @@
+// stdlib/graph.scaml: the constructors and the algorithms.
+#use "stdlib/graph.scaml"
+
+// a fixed generator, so that the output never changes
+let seed = ref 4321;
+fn random n {
+  seed = (*seed * 1103515245 + 12345) % 2147483648;
+  (*seed / 65536) % n
+}
+
+fn random_graph directed n m {
+  graph ~directed=directed ~vertices=(List.init n Fun.id)
+    (List.init m (^_ -> (random n, random n, random 20)))
+}
+
+fn main () {
+  let g = graph [ ("Paris", "Lyon", 465); ("Lyon", "Marseille", 315); ("Paris", "Marseille", 900) ];
+  println g;
+  println (shortest_path g "Paris" "Marseille");
+  println (hops_path g "Paris" "Marseille");
+  println (distances g "Lyon");
+  println (spanning_tree g);
+  println (has_cycle g);
+
+  let d = graph_of_edges ~directed=true [ (1, 2); (2, 3); (1, 3); (3, 4) ];
+  println d;
+  println (topological_sort d);
+  println (has_cycle d);
+  println (strongly_connected_components d);
+  println (hops_path d 4 1);
+  println (bfs d 1);
+  println (dfs d 1);
+  println (hop_distances d 1);
+  println (reverse_graph d);
+
+  let a = graph_of_adjacency [ (0, [ 1; 2 ]); (1, [ 0 ]); (2, []); (3, []) ];
+  println a;
+  println (connected_components a);
+  println (bipartition a);
+  println (len a);
+
+  let m = graph_of_matrix [| [| 0; 4; 0 |]; [| 4; 0; 1 |]; [| 0; 1; 0 |] |];
+  println m;
+  println (all_distances m);
+
+  let maze = graph_of_grid [| "..#."; ".##."; "...." |];
+  println (shortest_path maze (0, 1) (0, 3));
+
+  let negative = graph ~directed=true [ (0, 1, 4); (0, 2, 2); (1, 2, -3) ];
+  println (bellman_ford negative 0);
+  println (bellman_ford (graph ~directed=true [ (0, 1, 1); (1, 0, -2) ]) 0);
+
+  let pipes = graph ~directed=true [ (0, 1, 10); (0, 2, 10); (1, 2, 2); (1, 3, 4); (1, 4, 8); (2, 4, 9); (3, 5, 10); (4, 3, 6); (4, 5, 10) ];
+  println (max_flow pipes 0 5);
+  println (matching (graph_of_edges [ ("ann", "x"); ("ann", "y"); ("bob", "x") ]));
+
+  // never built: from 1 to 100, doubling or adding one
+  println (bfs_from 1 (^n -> [ n + 1; 2 * n ]) (^n -> n == 100));
+  println (astar_from 0 (^n -> [ (n + 1, 1); (n + 5, 3) ]) (^n -> max 0 ((12 - n) / 2)) (^n -> n == 12));
+
+  // random graphs, the algorithms checked against one another
+  let wrong = fold_left (^bad _ -> {
+    let g = random_graph true (2 + random 7) (random 16);
+    let all = match all_distances g { | Some l -> l | None -> [] };
+    let from_0 = List.sort compare (distances g 0);
+    let floyd = List.sort compare (List.filter_map (^((a, b), c) -> if a == 0 then Some (b, c) else None) all);
+    let ford = match bellman_ford g 0 { | Some l -> List.sort compare l | None -> [] };
+    fn mutual a b { List.mem b (bfs g a) && List.mem a (bfs g b) }
+    let groups = strongly_connected_components g;
+    let right = from_0 == floyd && ford == floyd
+      && List.for_all (^group -> List.for_all (^x -> List.for_all (^y -> mutual x y == List.mem y group) (vertices g)) group) groups;
+    if right then bad else bad + 1
+  }) 0 (0..300);
+  println (f"wrong on directed graphs: {}" wrong);
+
+  // the largest flow is the smallest cut
+  let wrong = fold_left (^bad _ -> {
+    let n = 2 + random 5;
+    let g = random_graph true n (random 14);
+    let smallest = fold_left (^best bits -> {
+      fn inside v { v == 0 || v != n - 1 && (bits >! v) &! 1 == 1 }
+      min best (List.fold_left (^acc (a, b, w) -> if inside a && not (inside b) then acc + w else acc) 0 (edges g))
+    }) max_int (0..(1 <! n));
+    if max_flow g 0 (n - 1) == smallest then bad else bad + 1
+  }) 0 (0..300);
+  println (f"wrong on flows: {}" wrong);
+}

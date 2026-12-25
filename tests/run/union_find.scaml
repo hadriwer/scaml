@@ -1,0 +1,21 @@
+// stdlib/union_find.scaml
+#use "stdlib/union_find.scaml"
+
+fn main () {
+  let uf = make_union_find [ 1; 2; 3; 4; 5 ];
+  println (join uf 1 2);
+  println (join uf 3 4);
+  println (join uf 2 4);
+  println (join uf 1 3);
+  println (same_set uf 1 4);
+  println (same_set uf 1 5);
+  println (set_size uf 3);
+  println (set_count uf);
+  println (sets uf);
+  println (join uf 6 5);
+  println (sets uf);
+  let words = make_union_find [];
+  println (join words "a" "b");
+  println (set_count words);
+  println words;
+}
