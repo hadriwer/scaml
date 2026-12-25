@@ -119,6 +119,15 @@ impl mappable of matrix {
     }
 }
 
+// `map` and `mapi` writing back into `m`, so `f` keeps the element type.
+// `mapi_inplace` numbers the elements row by row, as `mapi`.
+fn map_inplace f m { Array.iter (Array.map_inplace f) m.arr }
+
+fn mapi_inplace f m {
+    let (_, cols) = m.shape;
+    Array.iteri (^i row -> Array.mapi_inplace (^j x -> f (i * cols + j) x) row) m.arr
+}
+
 impl arithm of matrix, matrix {
     op + m1 m2 { { arr = m1.arr + m2.arr; shape = m1.shape } }
     op - m1 m2 { { arr = m1.arr - m2.arr; shape = m1.shape } }

@@ -19,6 +19,12 @@ trait indexable {
     op [] of a -> b -> c
     op []= of a -> b -> c -> unit
     op []+= of a -> b -> c -> unit
+    op []-= of a -> b -> c -> unit
+    op []*= of a -> b -> c -> unit
+    op []/= of a -> b -> c -> unit
+    op []%= of a -> b -> c -> unit
+    op []**= of a -> b -> c -> unit
+    op []@= of a -> b -> c -> unit
     op []? of a -> b -> c
 }
 
@@ -33,13 +39,6 @@ trait row_sliceable {
 impl row_sliceable of array, _ {
     fn scaml_map_rows a f { Array.map f a }
     fn scaml_iter_rows a f { Array.iter f a }
-}
-
-impl indexable of array, int {
-    op [] { Array.get }
-    op []= { Array.set }
-    op []+= a i v { a[i] = a[i] + v }
-    op []? a i { try Some a[i] with {| Invalid_argument _ -> None }}
 }
 
 impl indexable of bytes, int {
@@ -548,6 +547,21 @@ op /= r v { r = *r / v }
 op %= r v { r = *r % v }
 op **= r v { r = *r ** v }
 op @= r v { r = *r @ v }
+
+// After `arithm`, `**` and `@`: before them, the operators of `[]+=` and the
+// others are OCaml's (ints only for `+`).
+impl indexable of array, int {
+    op [] { Array.get }
+    op []= { Array.set }
+    op []+= a i v { a[i] = a[i] + v }
+    op []-= a i v { a[i] = a[i] - v }
+    op []*= a i v { a[i] = a[i] * v }
+    op []/= a i v { a[i] = a[i] / v }
+    op []%= a i v { a[i] = a[i] % v }
+    op []**= a i v { a[i] = a[i] ** v }
+    op []@= a i v { a[i] = a[i] @ v }
+    op []? a i { try Some a[i] with {| Invalid_argument _ -> None }}
+}
 
 fn repeat n f x {
     fn aux n acc {

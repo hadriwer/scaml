@@ -402,6 +402,15 @@ read_image: no such file missing.png
 [| 12; 6; 4 |]
 [| 42; 6; 4 |]
 true
+=== run/index_plus_eq.scaml
+[| 2. |]
+[| 3 |]
+[| "ab" |]
+[| [| 0.; 1. |] |]
+[| 5; 14; 3; 1; 49 |]
+[| 4. |]
+[| [| 1; 2 |] |]
+[| [| -1.; 1. |] |]
 === run/index_query.scaml
 Some 1
 None
@@ -936,7 +945,7 @@ exit 1
 === errors/trait_override_warning.scaml
 File "errors/trait_override_warning.scaml", line 3, characters 0-18:
 Warning trait-override: `len` is a method of trait `sizable`: this definition hides it (here, `len` is this one)
-File "stdlib/core.scaml", lines 666-668, characters 0-1:
+File "stdlib/core.scaml", lines 680-682, characters 0-1:
   the trait is here
 
 File "errors/trait_override_warning.scaml", line 5, characters 19-33:

@@ -1,0 +1,34 @@
+// `a[i] += v`, `-=`, ... on an array
+fn main () {
+    let a = [| 0. |];
+    a[0] += 1.;
+    a[0] += 1;
+    println a;
+    let b = [| 1 |];
+    b[0] += 2;
+    println b;
+    let s = [| "a" |];
+    s[0] = s[0] + "b";
+    println s;
+    let m = [| [| 0.; 0. |] |];
+    m[0, 1] += 1;
+    println m;
+    let c = [| 7; 7; 7; 7; 7 |];
+    c[0] -= 2;
+    c[1] *= 2;
+    c[2] /= 2;
+    c[3] %= 2;
+    c[4] **= 2;
+    println c;
+    let f = [| 9. |];
+    f[0] -= 1;
+    f[0] *= 0.5;
+    f[0] /= 2;
+    f[0] **= 2.;
+    println f;
+    let l = [| [| 1 |] |];
+    l[0] @= [| 2 |];
+    println l;
+    m[0, 0] -= 1;
+    println m;
+}
