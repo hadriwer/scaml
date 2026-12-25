@@ -534,6 +534,53 @@ true
 9.  8.
 7.  6.
 
+=== run/matrix_names.scaml
+         Det  Noun  Verb
+le         0     1     2
+corbeau    3     4     5
+vole       6     7     8
+
+Det   0.5  0.5
+Noun  0.5  0.5
+
+Det  Noun  Verb
+  0     1     2
+  1     2     3
+
+      le  corbeau  vole
+Det    0        3     6
+Noun   1        4     7
+Verb   2        5     8
+
+         Det  Noun  Verb
+corbeau    3     4     5
+vole       6     7     8
+
+le       1  2
+corbeau  4  5
+
+         Det  Noun  Verb
+le         0    10    20
+corbeau   30    40    50
+vole      60    70    80
+
+         Det  Noun  Verb
+le        15    18    21
+corbeau   42    54    66
+vole      69    90   111
+
+Det  Noun  Verb
+ 9.   12.   15.
+
+         Det  Noun  Verb
+le         0     1     2
+corbeau    3     4     5
+vole       6     7     8
+le         0     1     2
+
+1  0
+0  0
+
 === run/matrix.scaml
 0  1  2
 3  4  5

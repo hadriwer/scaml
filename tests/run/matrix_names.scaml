@@ -1,0 +1,33 @@
+// names on the rows and columns of a matrix, printed with it
+#use "stdlib/matrix.scaml"
+
+type state { Det | Noun | Verb }
+
+fn state_of_id {
+    function
+    | 0 -> Det
+    | 1 -> Noun
+    | _ -> Verb
+}
+
+fn main () {
+    let words = [| "le"; "corbeau"; "vole" |];
+    let m = init_matrix 3 3 (^i j -> i * 3 + j);
+    let m = name_cols state_of_id (name_rows (^i -> words[i]) m);
+    println m;
+    println (name_rows state_of_id (init_matrix 2 2 (^i j -> 0.5)));
+    println (name_cols state_of_id (init_matrix 2 3 (^i j -> i + j)));
+    // the names follow their rows and columns
+    println (transpose m);
+    println m[1..3];
+    println m[0..2, 1..3];
+    println (m * 10);
+    println (m *. m);
+    println (sum_rows (map to_float m));
+    println (m @ m[0..1]);
+    // the elements are shared
+    let n = init_matrix 2 2 (^i j -> 0);
+    let named = name_rows state_of_id n;
+    named[0, 0] += 1;
+    println n;
+}

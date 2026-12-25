@@ -74,6 +74,9 @@ syntax and the standard library may still change between minor versions.
   += float`, `float += int`): its `+` was OCaml's, ints only.
 - `a[i] -= v`, `*=`, `/=`, `%=`, `**=`, `@=` on an array.
 - `map_inplace` and `mapi_inplace` on a matrix.
+- Names for the rows and columns of a matrix, printed with it:
+  `name_rows f m`, `name_cols f m`. A matrix record has two more fields,
+  `row_names` and `col_names`.
 - `m[r]` on a matrix with a range: the matrix of those rows, as `a[r]` for
   an array (`m[1..3]`, `m[(4..=0) - 2]`); `m[r]?` gives `None` out of it.
 - Blocks of a matrix: `m[0..2, 1..3]` (rows 0, 1, columns 1, 2) is a

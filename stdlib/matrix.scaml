@@ -14,7 +14,23 @@
 
 type a matrix {
     arr of a array array ;
-    shape of (int, int)
+    shape of (int, int) ;
+    // one name per row, per column, or None: see `name_rows`
+    row_names of string array option ;
+    col_names of string array option
+}
+
+// `name_rows f m`: `m` with its row i named `f i` (anything showable),
+// printed beside the row; `name_cols` the same for the columns. The
+// elements are shared with `m`, not copied.
+fn name_rows f m {
+    let (r, _) = m.shape;
+    { arr = m.arr; shape = m.shape; row_names = Some (Array.init r (^i -> sprint (f i))); col_names = m.col_names }
+}
+
+fn name_cols f m {
+    let (_, c) = m.shape;
+    { arr = m.arr; shape = m.shape; row_names = m.row_names; col_names = Some (Array.init c (^j -> sprint (f j))) }
 }
 
 fn copy_ m {
@@ -26,7 +42,7 @@ fn print_shape m {
 }
 
 fn make_matrix n m e {
-    { arr = Array.make_matrix n m e ; shape = (n, m) }
+    { arr = Array.make_matrix n m e ; shape = (n, m); row_names = None; col_names = None }
 }
 
 fn transpose_ a {
@@ -37,15 +53,15 @@ fn transpose_ a {
 
 fn transpose m {
     let (x, y) = m.shape;
-    { arr = transpose_ m.arr ; shape = (y, x) }
+    { arr = transpose_ m.arr ; shape = (y, x); row_names = m.col_names; col_names = m.row_names }
 }
 
 fn init_matrix n m f {
-    { arr = Array.init_matrix n m f ; shape = (n, m) }
+    { arr = Array.init_matrix n m f ; shape = (n, m); row_names = None; col_names = None }
 }
 
 fn identity n {
-    { arr = Array.init_matrix n n (^i j -> if i == j then 1 else 0) ; shape = (n, n) }
+    { arr = Array.init_matrix n n (^i j -> if i == j then 1 else 0) ; shape = (n, n); row_names = None; col_names = None }
 }
 
 impl concetanable of matrix {
@@ -56,7 +72,11 @@ impl concetanable of matrix {
         then
             failwith "error operator '@' : impossible to concatenate matrix with different column size."
         else {
-            { arr = m1.arr @ m2.arr; shape = (x + x', y) }
+            let row_names = match (m1.row_names, m2.row_names) {
+                | (Some a, Some b) -> Some (a @ b)
+                | _ -> None
+            };
+            { arr = m1.arr @ m2.arr; shape = (x + x', y); row_names = row_names; col_names = m1.col_names }
         }
     }
 }
@@ -78,7 +98,10 @@ impl indexable of matrix, int {
 // `m[0..2, 1..3]`: a block, here rows 0 and 1, columns 1 and 2, as a
 // matrix. A column is a block too: `m[0..n, j..j + 1]`.
 impl row_sliceable of matrix, _ {
-    fn scaml_map_rows m f { to_matrix (Array.map f m.arr) }
+    fn scaml_map_rows m f {
+        let b = to_matrix (Array.map f m.arr);
+        { arr = b.arr; shape = b.shape; row_names = m.row_names; col_names = None }
+    }
     fn scaml_iter_rows m f { Array.iter f m.arr }
 }
 
@@ -88,7 +111,7 @@ impl indexable of matrix, range {
     op [] m r {
         let rows = m.arr[r];
         let (_, cols) = m.shape;
-        { arr = rows; shape = (Array.length rows, cols) }
+        { arr = rows; shape = (Array.length rows, cols); row_names = Option.map (^names -> names[r]) m.row_names; col_names = m.col_names }
     }
     op []? m r { try Some m[r] with {| Invalid_argument _ -> None }}
 }
@@ -108,14 +131,14 @@ impl foldable of matrix {
 
 impl mappable of matrix {
     fn map f m {
-        { arr = map (map f) m.arr; shape = m.shape }
+        { arr = map (map f) m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names }
     }
     fn mapi f m {
         let (_, cols) = m.shape;
-        { arr = mapi (^i row -> mapi (^j x -> f (i * cols + j) x) row) m.arr; shape = m.shape }
+        { arr = mapi (^i row -> mapi (^j x -> f (i * cols + j) x) row) m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names }
     }
     fn map2 f m1 m2 {
-        { arr = map2 (map2 f) m1.arr m2.arr; shape = m1.shape }
+        { arr = map2 (map2 f) m1.arr m2.arr; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names }
     }
 }
 
@@ -129,43 +152,43 @@ fn mapi_inplace f m {
 }
 
 impl arithm of matrix, matrix {
-    op + m1 m2 { { arr = m1.arr + m2.arr; shape = m1.shape } }
-    op - m1 m2 { { arr = m1.arr - m2.arr; shape = m1.shape } }
-    op * m1 m2 { { arr = m1.arr * m2.arr; shape = m1.shape } }
-    op / m1 m2 { { arr = m1.arr / m2.arr; shape = m1.shape } }
-    op % m1 m2 { { arr = m1.arr % m2.arr; shape = m1.shape } }
+    op + m1 m2 { { arr = m1.arr + m2.arr; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op - m1 m2 { { arr = m1.arr - m2.arr; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op * m1 m2 { { arr = m1.arr * m2.arr; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op / m1 m2 { { arr = m1.arr / m2.arr; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op % m1 m2 { { arr = m1.arr % m2.arr; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
 }
 
 impl arithm of matrix, int {
-    op + m1 i { { arr = m1.arr + i; shape = m1.shape } }
-    op - m1 i { { arr = m1.arr - i; shape = m1.shape } }
-    op * m1 i { { arr = m1.arr * i; shape = m1.shape } }
-    op / m1 i { { arr = m1.arr / i; shape = m1.shape } }
-    op % m1 i { { arr = m1.arr % i; shape = m1.shape } }
+    op + m1 i { { arr = m1.arr + i; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op - m1 i { { arr = m1.arr - i; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op * m1 i { { arr = m1.arr * i; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op / m1 i { { arr = m1.arr / i; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op % m1 i { { arr = m1.arr % i; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
 }
 
 impl arithm of int, matrix {
-    op + i m { { arr = i + m.arr; shape = m.shape } }
-    op - i m { { arr = i - m.arr; shape = m.shape } }
-    op * i m { { arr = i * m.arr; shape = m.shape } }
-    op / i m { { arr = i / m.arr; shape = m.shape } }
-    op % i m { { arr = i % m.arr; shape = m.shape } }
+    op + i m { { arr = i + m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
+    op - i m { { arr = i - m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
+    op * i m { { arr = i * m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
+    op / i m { { arr = i / m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
+    op % i m { { arr = i % m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
 }
 
 impl arithm of matrix, float {
-    op + m1 f { { arr = m1.arr + f; shape = m1.shape } }
-    op - m1 f { { arr = m1.arr - f; shape = m1.shape } }
-    op * m1 f { { arr = m1.arr * f; shape = m1.shape } }
-    op / m1 f { { arr = m1.arr / f; shape = m1.shape } }
-    op % m1 f { { arr = m1.arr % f; shape = m1.shape } }
+    op + m1 f { { arr = m1.arr + f; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op - m1 f { { arr = m1.arr - f; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op * m1 f { { arr = m1.arr * f; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op / m1 f { { arr = m1.arr / f; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
+    op % m1 f { { arr = m1.arr % f; shape = m1.shape; row_names = m1.row_names; col_names = m1.col_names } }
 }
 
 impl arithm of float, matrix {
-    op + f m { { arr = f + m.arr; shape = m.shape } }
-    op - f m { { arr = f - m.arr; shape = m.shape } }
-    op * f m { { arr = f * m.arr; shape = m.shape } }
-    op / f m { { arr = f / m.arr; shape = m.shape } }
-    op % f m { { arr = f % m.arr; shape = m.shape } }
+    op + f m { { arr = f + m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
+    op - f m { { arr = f - m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
+    op * f m { { arr = f * m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
+    op / f m { { arr = f / m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
+    op % f m { { arr = f % m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } }
 }
 
 impl showable of matrix {
@@ -175,6 +198,15 @@ impl showable of matrix {
         // one width per column, so a wide cell doesn't stretch the others
         let widths = Array.make cols 0;
         iter (^row -> iteri (^j s -> widths[j] = Stdlib.max widths[j] (String.length s)) row) strs;
+        match m.col_names {
+            | Some names -> iteri (^j s -> widths[j] = Stdlib.max widths[j] (String.length s)) names
+            | None -> ()
+        };
+        // the width of the row names, 0 without them
+        let margin = match m.row_names {
+            | Some names -> fold_left (^acc s -> Stdlib.max acc (String.length s)) 0 names
+            | None -> 0
+        };
 
         // numbers are right-aligned, anything else (None, Some x, ...) left-aligned
         fn is_number s {
@@ -185,13 +217,36 @@ impl showable of matrix {
             }
         }
 
+        // `s` in `width` characters; nothing after the last column
+        fn cell s width right last {
+            let pad = String.make (width - String.length s) (Char.chr 32);
+            if right then { print pad; print s; }
+            else { print s; if last then () else print pad; }
+        }
+
+        // the column names, above their column and aligned as it is
+        match m.col_names {
+            | Some names -> {
+                if margin > 0 then { cell "" margin false false; print "  "; } else ();
+                iteri (^j s -> {
+                    if j > 0 then print "  " else ();
+                    let right = len strs > 0 && is_number (strs[0][j]);
+                    cell s (widths[j]) right (j == cols - 1);
+                }) names;
+                if len strs > 0 then print "\n" else ();
+            }
+            | None -> ()
+        };
+
         iteri (^i row -> {
             if i > 0 then print "\n" else ();
+            match m.row_names {
+                | Some names -> { cell (names[i]) margin false false; print "  "; }
+                | None -> ()
+            };
             iteri (^j s -> {
                 if j > 0 then print "  " else ();
-                let pad = String.make (widths[j] - String.length s) (Char.chr 32);
-                if is_number s then { print pad; print s; }
-                else { print s; if j < cols - 1 then print pad else (); }
+                cell s (widths[j]) (is_number s) (j == cols - 1);
             }) row;
         }) strs;
         println ();
@@ -215,8 +270,11 @@ op *. m1 m2 {
     then
         failwith "error operator '*.' : the number of columns of m1 must equal the number of rows of m2."
     else
-        init_matrix m p (^i j ->
-            fold_left (^acc k -> acc + m1[i, k] * m2[k, j]) (m1[i, 0] * m2[0, j]) (1..n))
+    {
+        let prod = init_matrix m p (^i j ->
+            fold_left (^acc k -> acc + m1[i, k] * m2[k, j]) (m1[i, 0] * m2[0, j]) (1..n));
+        { arr = prod.arr; shape = prod.shape; row_names = m1.row_names; col_names = m2.col_names }
+    }
 }
 
 // Product of two n x n float array array.
@@ -349,7 +407,7 @@ impl extremable of matrix {
 }
 
 impl sortable of matrix {
-  fn sort cmp m { { arr = map (sort cmp) m.arr; shape = m.shape } }
+  fn sort cmp m { { arr = map (sort cmp) m.arr; shape = m.shape; row_names = m.row_names; col_names = None } }
 }
 
 trait conversionnable_matrix {
@@ -361,7 +419,7 @@ impl conversionnable_matrix of e array {
   type b = e
   fn to_matrix a {
     let l = len a;
-    { arr = Array.map (^x -> [| x |]) a ; shape = (l, 1) }
+    { arr = Array.map (^x -> [| x |]) a ; shape = (l, 1); row_names = None; col_names = None }
   }
 }
 
@@ -369,7 +427,7 @@ impl conversionnable_matrix of e array array {
   type b = e
   fn to_matrix rows {
     let cols = if len rows == 0 then 0 else len rows[0];
-    { arr = rows ; shape = (len rows, cols) }
+    { arr = rows ; shape = (len rows, cols); row_names = None; col_names = None }
   }
 }
 
@@ -394,19 +452,20 @@ impl axis_mappable of e matrix {
     match axis {
       | None -> {
           let flat = f (Array.concat (Array.to_list m.arr));
-          { arr = Array.init r (^i -> Array.sub flat (i * c) c); shape = m.shape }
+          { arr = Array.init r (^i -> Array.sub flat (i * c) c); shape = m.shape; row_names = m.row_names; col_names = m.col_names }
         }
-      | Some Row -> { arr = map f m.arr; shape = m.shape }
-      | Some Col -> transpose { arr = map f (transpose m).arr; shape = (c, r) }
+      | Some Row -> { arr = map f m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names }
+      | Some Col -> transpose { arr = map f (transpose m).arr; shape = (c, r); row_names = m.col_names; col_names = m.row_names }
     }
   }
 }
 
 fn sum_rows m {
   let (rows, cols) = m.shape;
-  init_matrix 1 cols (^_ j -> fold_left (^acc i -> acc + m[i, j]) 0. (0..rows))
+  let sums = init_matrix 1 cols (^_ j -> fold_left (^acc i -> acc + m[i, j]) 0. (0..rows));
+  { arr = sums.arr; shape = sums.shape; row_names = None; col_names = m.col_names }
 }
 
 fn add_row m r { 
-  { arr = map (^row -> row + r.arr[0]) m.arr; shape = m.shape } 
+  { arr = map (^row -> row + r.arr[0]) m.arr; shape = m.shape; row_names = m.row_names; col_names = m.col_names } 
 }
