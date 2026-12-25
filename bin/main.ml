@@ -59,6 +59,21 @@ let provided_names (item : Parsetree.structure_item) : string list =
       decls
   | _ -> []
 
+(* A table keyed by a syntax node itself (physically), for what is computed
+   from one: the passes ask again and again about the same nodes, and the
+   tree never changes in place. *)
+module Items = Hashtbl.Make (struct
+  type t = Parsetree.structure_item
+  let equal = ( == )
+  let hash (i : t) = Hashtbl.hash i
+end)
+
+module Exprs = Hashtbl.Make (struct
+  type t = Parsetree.expression
+  let equal = ( == )
+  let hash (e : t) = Hashtbl.hash e
+end)
+
 (* Every reference a structure_item's own definition makes -- walking
    expressions (`Pexp_ident`), module expressions (`Pmod_ident`, e.g.
    `Iterable__array` in a functor application), module types (`Pmty_ident`,
@@ -69,7 +84,7 @@ let provided_names (item : Parsetree.structure_item) : string list =
    so callers can tell "depends on the module" from "depends on specifically
    this member of it". Names matching nothing we track (OCaml's own stdlib,
    `int`, ...) are harmless noise, simply never found in a lookup table. *)
-let referenced (item : Parsetree.structure_item) : (string * string option) list =
+let referenced_uncached (item : Parsetree.structure_item) : (string * string option) list =
   let found = ref [] in
   let add_lid (lid : Longident.t) =
     match lid with
@@ -118,6 +133,16 @@ let referenced (item : Parsetree.structure_item) : (string * string option) list
   let iterator = { Ast_iterator.default_iterator with expr; pat; module_expr; module_type; typ } in
   iterator.structure_item iterator item;
   !found
+
+let referenced_memo : (string * string option) list Items.t = Items.create 1024
+
+let referenced item =
+  match Items.find_opt referenced_memo item with
+  | Some r -> r
+  | None ->
+    let r = referenced_uncached item in
+    Items.add referenced_memo item r;
+    r
 
 (* Reachability over a flat list of structure_items (used both at the top
    level and, recursively, inside a kept module's own body): keeps whatever
@@ -3102,17 +3127,26 @@ let simple_binding (item : Parsetree.structure_item) =
 
 (* Does [e] still mention a trait method by its bare name, i.e. a call the
    dispatch couldn't resolve? *)
+let bare_names : (string, unit) Hashtbl.t Exprs.t = Exprs.create 1024
+
 let has_unresolved_trait_call (method_names : string list) (e : Parsetree.expression) =
-  let found = ref false in
-  let expr self (e : Parsetree.expression) =
-    (match e.pexp_desc with
-     | Pexp_ident { txt = Longident.Lident n; _ } when List.mem n method_names -> found := true
-     | _ -> ());
-    Ast_iterator.default_iterator.expr self e
+  let names =
+    match Exprs.find_opt bare_names e with
+    | Some names -> names
+    | None ->
+      let names = Hashtbl.create 16 in
+      let expr self (e : Parsetree.expression) =
+        (match e.pexp_desc with
+         | Pexp_ident { txt = Longident.Lident n; _ } -> Hashtbl.replace names n ()
+         | _ -> ());
+        Ast_iterator.default_iterator.expr self e
+      in
+      let it = { Ast_iterator.default_iterator with expr } in
+      it.expr it e;
+      Exprs.add bare_names e names;
+      names
   in
-  let it = { Ast_iterator.default_iterator with expr } in
-  it.expr it e;
-  !found
+  List.exists (Hashtbl.mem names) method_names
 
 (* Top-level functions that are generic in the dispatch sense: they still
    hold an unresolved trait call, or call (or pass along) another such
