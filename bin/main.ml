@@ -2652,6 +2652,148 @@ let accumulator_hint (text : string) : string option =
 let collapse_spaces s =
   String.split_on_char '\n' s |> String.concat " " |> String.split_on_char ' ' |> List.filter (( <> ) "") |> String.concat " "
 
+(* A type variable named by the compiler's own generated code
+   (`'x___elem0____scaml_r2`), shown as `'a`, `'b`...: the ones with `__`
+   in their name. *)
+let readable_type_vars (text : string) =
+  let n = String.length text in
+  let is_ident c = match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false in
+  let rec ident_end i = if i < n && is_ident text.[i] then ident_end (i + 1) else i in
+  let internal name =
+    let rec go i = i + 2 <= String.length name && (String.sub name i 2 = "__" || go (i + 1)) in
+    go 0
+  in
+  let names = Hashtbl.create 4 in
+  let buf = Buffer.create n in
+  let rec go i =
+    if i < n then
+      let j = if text.[i] = '\'' then ident_end (i + 1) else i + 1 in
+      let word = String.sub text i (j - i) in
+      if text.[i] = '\'' && internal word then begin
+        let shown =
+          match Hashtbl.find_opt names word with
+          | Some s -> s
+          | None ->
+            let s = Printf.sprintf "'%c" (Char.chr (Char.code 'a' + Hashtbl.length names mod 26)) in
+            Hashtbl.replace names word s;
+            s
+        in
+        Buffer.add_string buf shown;
+        go j
+      end else begin
+        Buffer.add_char buf text.[i];
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* One element where a list (or an array) of them was expected:
+   `l @ x`, `x` not in brackets. *)
+let element_hint (text : string) : string option =
+  match type_clash text with
+  | None -> None
+  | Some (got, expected) ->
+    let kinds = [ ("list", "a list", "[", "]"); ("array", "an array", "[| ", " |]") ] in
+    List.find_map
+      (fun (kind, a_kind, opening, closing) ->
+        let suffix = " " ^ kind in
+        if String.ends_with ~suffix expected && not (String.ends_with ~suffix got) then begin
+          let elem = String.sub expected 0 (String.length expected - String.length suffix) in
+          if elem = got || String.starts_with ~prefix:"'" elem then begin
+            let name =
+              match String.split_on_char ' ' text with
+              | "The" :: ("value" | "constant") :: name :: _ -> name
+              | _ -> "x"
+            in
+            let prepend = if kind = "list" then Printf.sprintf " (or `%s :: l` to add it in front of `l`)" name else "" in
+            Some (Printf.sprintf "this is one element, where %s is expected: write `%s%s%s`%s" a_kind opening name closing prepend)
+          end else None
+        end else None)
+      kinds
+
+(* The copies [qualify_files] made, with the name they were asked by, for the
+   error messages: ("Linear__var", "Linear.var"). *)
+let qualified_names : (string * string) list ref = ref []
+
+(* [text] with the copies' internal names as the program wrote them. *)
+let written_names (text : string) =
+  List.fold_left
+    (fun text (internal, written) ->
+      let n = String.length internal and len = String.length text in
+      let buf = Buffer.create len in
+      let rec go i =
+        if i < len then
+          if i + n <= len && String.sub text i n = internal then (Buffer.add_string buf written; go (i + n))
+          else (Buffer.add_char buf text.[i]; go (i + 1))
+      in
+      go 0;
+      Buffer.contents buf)
+    text !qualified_names
+
+(* The program's own file as parsed, for the hints that look at it. *)
+let user_source : Parsetree.structure ref = ref []
+
+(* The expressions a function's body can end with: its value. *)
+let rec tails (e : Parsetree.expression) =
+  match e.pexp_desc with
+  | Pexp_function (_, _, Pfunction_body body) -> tails body
+  | Pexp_let (_, _, body) | Pexp_sequence (_, body) | Pexp_constraint (body, _) -> tails body
+  | Pexp_ifthenelse (_, a, b) -> tails a @ (match b with Some b -> tails b | None -> [])
+  | Pexp_match (_, cases) | Pexp_function (_, _, Pfunction_cases (cases, _, _)) ->
+    List.concat_map (fun (c : Parsetree.case) -> tails c.pc_rhs) cases
+  | _ -> [ e ]
+
+(* `fold_left (^acc x -> acc + x) 0 floats`: the error is on the function's
+   body (a float, an int expected), its cause the `0` it starts from, which
+   makes the accumulator an int. *)
+let fold_start_hint (loc : Location.t) (text : string) : string option =
+  match type_clash text with
+  | Some (got, "int") when got <> "int" ->
+    (* the same place: a clone's locations carry a tagged file name *)
+    let within (inner : Location.t) =
+      inner.loc_start.pos_cnum >= loc.loc_start.pos_cnum - 1 && inner.loc_end.pos_cnum <= loc.loc_end.pos_cnum + 1
+      && inner.loc_end.pos_cnum > inner.loc_start.pos_cnum
+    in
+    let found = ref None in
+    (* `f a b` is parsed one argument at a time *)
+    let rec call (e : Parsetree.expression) args =
+      match e.pexp_desc with
+      | Pexp_apply (f, more) -> call f (more @ args)
+      | _ -> (e, args)
+    in
+    let expr (it : Ast_iterator.iterator) (e : Parsetree.expression) =
+      (match call e [] with
+       | { pexp_desc = Pexp_ident { txt; _ }; _ }, args ->
+         let check name f (init : Parsetree.expression) =
+           match init.pexp_desc with
+           | Pexp_constant { pconst_desc = Pconst_integer (n, _); _ } when List.exists (fun t -> within t.Parsetree.pexp_loc) (tails f) ->
+             found := Some (name, n)
+           | _ -> ()
+         in
+         (match Longident.last txt, List.map snd args with
+          | ("fold_left" as name), f :: init :: _ -> check name f init
+          | ("fold_right" as name), [ f; _; init ] -> check name f init
+          | _ -> ())
+       | _ -> ());
+      Ast_iterator.default_iterator.expr it e
+    in
+    let it = { Ast_iterator.default_iterator with expr } in
+    it.structure it !user_source;
+    Option.map
+      (fun (name, n) ->
+        let start =
+          match got with
+          | "float" -> Printf.sprintf "`%s.`" n
+          | "linexpr" -> Printf.sprintf "`lin %s`" n
+          | _ -> "a value of that type"
+        in
+        Printf.sprintf
+          "this `%s` starts from `%s`, an int, so its accumulator is an int all along, but the function returns %s: start from %s instead"
+          name n got start)
+      !found
+  | _ -> None
+
 (* Reports a type error like OCaml would, but readable for SCaml: internal
    operator names become their symbol (`op___0___` -> `+`), and an error
    inside a monomorphized clone (e.g. the stdlib's `sum` specialized for the
@@ -2706,7 +2848,9 @@ let report_type_error exn =
   | _ ->
   match Location.error_of_exn exn with
   | Some (`Ok report) ->
-    let render (m : Location.msg) = SCaml.Op_names.prettify (Format_doc.asprintf "%a" Format_doc.pp_doc m.txt) in
+    let render (m : Location.msg) =
+      written_names (readable_type_vars (SCaml.Op_names.prettify (Format_doc.asprintf "%a" Format_doc.pp_doc m.txt)))
+    in
     let pretty (m : Location.msg) : Location.msg = { m with txt = Format_doc.doc_printf "%s" (render m) } in
     let main_loc = report.main.loc in
     let rec user_site (loc : Location.t) depth =
@@ -2716,7 +2860,14 @@ let report_type_error exn =
     in
     let report =
       match Hashtbl.find_opt clone_call_site main_loc.loc_start.pos_fname with
-      | None -> { report with main = pretty report.main; sub = List.map pretty report.sub }
+      | None ->
+        let hint =
+          let text = collapse_spaces (render report.main) in
+          match List.find_map (fun f -> f text) [ fold_start_hint main_loc; accumulator_hint; element_hint ] with
+          | Some h -> [ Location.msg "Hint: %s" h ]
+          | None -> []
+        in
+        { report with main = pretty report.main; sub = List.map pretty report.sub @ hint }
       | Some _ ->
         let fname = main_loc.loc_start.pos_fname in
         (* The first tag only: a clone made inside another one is tagged
@@ -2742,7 +2893,12 @@ let report_type_error exn =
         in
         let clone_loc = { main_loc with loc_start = untag main_loc.loc_start; loc_end = untag main_loc.loc_end } in
         let text = render report.main in
-        let hint = match accumulator_hint (collapse_spaces text) with Some h -> [ Location.msg "Hint: %s" h ] | None -> [] in
+        let hint =
+          let text = collapse_spaces text in
+          match List.find_map (fun f -> f text) [ fold_start_hint clone_loc; accumulator_hint; element_hint ] with
+          | Some h -> [ Location.msg "Hint: %s" h ]
+          | None -> []
+        in
         { report with
           main = Location.msg ~loc:(user_site main_loc 0) "This call to `%s` does not type-check: its arguments have types %s" fn_name sig_text;
           sub = (Location.msg ~loc:clone_loc "in `%s`: %s" fn_name text :: List.map pretty report.sub) @ hint }
@@ -3285,6 +3441,67 @@ let mk_clone ~orig ~clone ~(tys : Parsetree.core_type list) ~(sig_text : string)
   in
   let mapper = { Ast_mapper.default_mapper with location; expr } in
   annotate_params tys (mapper.expr mapper e)
+
+(* `Linear.var`: the `var` of the `#use`d file `linear.scaml`, whatever was
+   defined with that name after it (`math.scaml`'s, when both are used; the
+   unqualified `var` stays the last one). Right after that file's definition,
+   a copy of it named `Linear__var` is added, which `Linear.var` then means.
+   A function is copied rather than aliased, to stay generic (with its own
+   locations, the dispatch being keyed by them); a value is aliased, so that
+   there is still only one. A qualified name no `#use`d file defines is left
+   to OCaml (`Array.map`, `Complex.conj` without `complex.scaml`). *)
+let qualify_files (structure : Parsetree.structure) : Parsetree.structure =
+  let asked = Hashtbl.create 8 in
+  let expr (it : Ast_iterator.iterator) (e : Parsetree.expression) =
+    (match e.pexp_desc with
+     | Pexp_ident { txt = Longident.Ldot ({ txt = Longident.Lident m; _ }, { txt = x; _ }); _ } ->
+       Hashtbl.replace asked (m, x) ()
+     | _ -> ());
+    Ast_iterator.default_iterator.expr it e
+  in
+  let it = { Ast_iterator.default_iterator with expr } in
+  it.structure it structure;
+  if Hashtbl.length asked = 0 then structure
+  else begin
+    let made = Hashtbl.create 8 in
+    let copies (item : Parsetree.structure_item) =
+      match item.pstr_desc with
+      | Pstr_value (rf, [ ({ pvb_pat = { ppat_desc = Ppat_var { txt; loc = name_loc }; _ }; pvb_expr; _ } as vb) ]) ->
+        let file = name_loc.loc_start.pos_fname in
+        let m = String.capitalize_ascii (Filename.remove_extension (Filename.basename file)) in
+        (* [warn_stdlib_overrides] renames what the program overrides *)
+        let x =
+          if String.ends_with ~suffix:"__stdlib" txt then String.sub txt 0 (String.length txt - 8) else txt
+        in
+        if not (Hashtbl.mem asked (m, x)) then []
+        else begin
+          (* lowercase first: `Math__var` would read as a constructor *)
+          let name = "scaml_" ^ String.uncapitalize_ascii m ^ "__" ^ x in
+          Hashtbl.replace made (m, x) name;
+          qualified_names := (name, m ^ "." ^ x) :: !qualified_names;
+          let location _ l = clone_loc ~orig:x ~sig_text:m l in
+          let mapper = { Ast_mapper.default_mapper with location } in
+          let body =
+            if fun_arity pvb_expr > 0 then mapper.expr mapper pvb_expr
+            else Ast_helper.Exp.ident ~loc:(location () name_loc) (Location.mkloc (Longident.Lident txt) (location () name_loc))
+          in
+          let ploc = location () name_loc in
+          let pat = Ast_helper.Pat.var ~loc:ploc (Location.mkloc name ploc) in
+          [ { item with pstr_desc = Pstr_value (rf, [ { vb with pvb_pat = pat; pvb_expr = body } ]) } ]
+        end
+      | _ -> []
+    in
+    let structure = List.concat_map (fun item -> item :: copies item) structure in
+    let expr (m : Ast_mapper.mapper) (e : Parsetree.expression) =
+      match e.pexp_desc with
+      | Pexp_ident ({ txt = Longident.Ldot ({ txt = Longident.Lident md; _ }, { txt = x; _ }); _ } as lid)
+        when Hashtbl.mem made (md, x) ->
+        { e with pexp_desc = Pexp_ident { lid with txt = Longident.Lident (Hashtbl.find made (md, x)) } }
+      | _ -> Ast_mapper.default_mapper.expr m e
+    in
+    let mapper = { Ast_mapper.default_mapper with expr } in
+    mapper.structure mapper structure
+  end
 
 (* Names given by [monomorphize] to its clones (`tim2__mono1`). *)
 let is_clone_name name =
@@ -4233,7 +4450,8 @@ let () =
     let stdlib_structure = timed "parse stdlib" (fun () -> with_tuple_impls (load_stdlib ())) in
     let user_file_structure = timed "parse user file" (fun () -> parse_scaml_file filename) in
     let stdlib_structure, user_file_structure = warn_stdlib_overrides stdlib_structure user_file_structure in
-    let user_structure = stdlib_structure @ derive_showable ~known:stdlib_structure user_file_structure in
+    user_source := user_file_structure;
+    let user_structure = qualify_files (stdlib_structure @ derive_showable ~known:stdlib_structure user_file_structure) in
     let user_structure =
       if check_stdlib then user_structure
       else timed "prune for probe" (fun () -> prune_for_probe filename user_structure)

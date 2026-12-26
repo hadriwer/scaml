@@ -81,6 +81,13 @@ impl concetanable of matrix {
     }
 }
 
+// its rows too: changing the copy's elements or names leaves `m` alone
+impl copiable of matrix {
+    fn copy m {
+        { arr = copy_ m.arr; shape = m.shape; row_names = Option.map Array.copy m.row_names; col_names = Option.map Array.copy m.col_names }
+    }
+}
+
 impl sizable of matrix {
   fn len m {
     let r, c = m.shape;
@@ -428,6 +435,24 @@ impl conversionnable_matrix of e array array {
   fn to_matrix rows {
     let cols = if len rows == 0 then 0 else len rows[0];
     { arr = rows ; shape = (len rows, cols); row_names = None; col_names = None }
+  }
+}
+
+// lists are copied into arrays
+impl conversionnable_matrix of e list {
+  type b = e
+  fn to_matrix l {
+    let a = Array.of_list l;
+    { arr = Array.map (^x -> [| x |]) a ; shape = (Array.length a, 1); row_names = None; col_names = None }
+  }
+}
+
+impl conversionnable_matrix of e list list {
+  type b = e
+  fn to_matrix l {
+    let rows = Array.map Array.of_list (Array.of_list l);
+    let cols = if Array.length rows == 0 then 0 else Array.length (rows[0]);
+    { arr = rows ; shape = (Array.length rows, cols); row_names = None; col_names = None }
   }
 }
 

@@ -1,0 +1,38 @@
+// `copy`, of the trait `copiable`
+#use "stdlib/matrix.scaml"
+
+type box { v of int array }
+
+impl copiable of box {
+    fn copy b { { v = copy b.v } }
+}
+
+// generic: cloned for each type it is called at
+fn twice x { (copy x, copy x) }
+
+fn main () {
+    let a = [| 1; 2 |];
+    let b = copy a;
+    b[0] = 9;
+    println a;
+    println b;
+    println (copy [1; 2]);
+    // one level: the inner arrays are shared
+    let n = [| [| 1 |] |];
+    let n' = copy n;
+    n'[0][0] = 5;
+    println n;
+    // a matrix copies its rows
+    let m = make_matrix 2 2 0;
+    let c = copy m;
+    c[0, 0] = 1;
+    println m;
+    println c;
+    let x = { v = [| 3 |] };
+    let y = copy x;
+    y.v[0] = 4;
+    println x.v;
+    println y.v;
+    println (twice a);
+    println (twice [true]);
+}

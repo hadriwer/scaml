@@ -804,6 +804,22 @@ impl filterable of list {
 
 fn compare e1 e2 { scaml_compare e1 e2 }
 
+// `copy x`: an `x` of its own, to change in place. One level deep: the
+// elements of an array are not copied. A list never changes, it is its own
+// copy.
+trait copiable {
+  type a
+  fn copy of a -> a
+}
+
+impl copiable of array {
+  fn copy { Array.copy }
+}
+
+impl copiable of list {
+  fn copy l { l }
+}
+
 trait sortable {
   type a
   type t of 1

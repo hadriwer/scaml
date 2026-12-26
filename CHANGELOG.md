@@ -7,6 +7,16 @@ syntax and the standard library may still change between minor versions.
 
 ### Language
 
+- `Linear.var`, `Math.var`: the definition of a given `#use`d file, when
+  two define the same name (the unqualified one is still the last).
+
+- A hint on a `fold_left` or `fold_right` starting from an int whose
+  function returns something else (`0` for `0.`).
+
+- A clearer error for one element where a list or an array is expected
+  (`l @ x`), with a hint; the compiler's own type variable names
+  (`'x___elem0__...`) are shown as `'a`.
+
 - `&&` and `||` are the methods of a trait, `boolean`, and can be
   overloaded like any operator (`impl boolean of formula, formula`). On
   bools they are still OCaml's, which only evaluate their right side if
@@ -73,6 +83,9 @@ syntax and the standard library may still change between minor versions.
 - `a[i] += v` on an array works with any `arithm` of its elements (`float
   += float`, `float += int`): its `+` was OCaml's, ints only.
 - `a[i] -= v`, `*=`, `/=`, `%=`, `**=`, `@=` on an array.
+- `to_matrix` also takes a list (a column) or a list of lists.
+- `copy`, the method of a trait, `copiable`: on an array (one level), a
+  list, and a matrix (its rows too).
 - `map_inplace` and `mapi_inplace` on a matrix.
 - Names for the rows and columns of a matrix, printed with it:
   `name_rows f m`, `name_cols f m`. A matrix record has two more fields,

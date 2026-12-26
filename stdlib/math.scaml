@@ -148,3 +148,12 @@ fn miller_rabin ?(k=25) n {
     else
       aux 0
 }
+
+// smooth maximum, log (sum (exp x)): the maximum taken out first, so that
+// `exp` neither overflows nor underflows to 0 everywhere
+fn logsumexp x {
+  let top = fold_left (^acc e -> maxn acc (to_float e)) Float.neg_infinity x;
+  // infinite (or x empty: -inf), `e - top` would be nan
+  if Float.is_finite top then top + Float.log (fold_left (^acc e -> exp ((to_float e) - top) + acc) 0. x)
+  else top
+}

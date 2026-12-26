@@ -1,0 +1,17 @@
+// `to_matrix` on lists, as on arrays
+#use "stdlib/matrix.scaml"
+
+fn main () {
+    let state_of_id = (function 0 -> "Soleil" | _ -> "Nuage");
+    let a = to_matrix [[0.7; 0.3]; [0.6; 0.4]] |> name_cols state_of_id |> name_rows state_of_id;
+    println a;
+    println a.shape;
+    println (to_matrix [1; 2; 3]);
+    println (to_matrix [| 4; 5 |]);
+    println (to_matrix [| [| 6; 7 |] |]).shape;
+    // a copy changes alone
+    let c = copy a;
+    c[0, 0] = 1.;
+    println c;
+    println a;
+}

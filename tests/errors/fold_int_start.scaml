@@ -1,0 +1,5 @@
+// a fold starting from an int, its function returning a float
+fn main () {
+    let a = [| 1.; 2. |];
+    println (fold_left (^acc x -> acc + x) 0 a);
+}

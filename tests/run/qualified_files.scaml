@@ -1,0 +1,13 @@
+// `Linear.var`, `Math.var`: which `#use`d file's definition is meant
+#use "stdlib/linear.scaml"
+#use "stdlib/math.scaml"
+
+fn main () {
+    let x = Linear.var "x";
+    println (x + 1 == 3);
+    println (Math.var [| 1.; 3. |]);
+    // unqualified: the last one defined
+    println (var [| 2.; 4. |]);
+    // as a value
+    println (Array.map Linear.var [| "a"; "b" |]);
+}
